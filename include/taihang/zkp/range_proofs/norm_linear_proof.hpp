@@ -1,0 +1,139 @@
+/****************************************************************************
+ * @file      norm_linear_proof.hpp
+ * @brief     Weighted norm linear argument from Section 4 of Bulletproofs++.
+ *
+ * Given C, a vector c, and a nonzero scalar rho, the prover knows l and n
+ * satisfying
+ *
+ *   C = u*sigma + <H, l> + <G, n>,
+ *   sigma = <c, l> + sum_i mu^(i+1) * n_i^2,    mu = rho^2.
+ *
+ * Each round folds the even and odd coordinates of both vectors. Once
+ * fewer than six scalars remain, the prover sends them to the verifier.
+ * This argument provides compression only. In a range proof the outer
+ * protocol masks the witness before invoking the argument.
+ *****************************************************************************/
+
+#ifndef TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_NORM_LINEAR_PROOF_HPP
+#define TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_NORM_LINEAR_PROOF_HPP
+
+#include <cstddef>
+#include <iosfwd>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#include <taihang/crypto/ec_group.hpp>
+#include <taihang/crypto/zn.hpp>
+
+namespace taihang::zkp::range_proofs::norm_linear {
+
+/** @brief Generator bases for the norm and linear terms. */
+struct PublicParameters {
+    int curve_id;
+    std::shared_ptr<ECGroup> group_ctx;
+    std::shared_ptr<Zn> ring_ctx;
+    ECPoint u; ///< Generator carrying sigma.
+    std::vector<ECPoint> vector_g; ///< Generators for n.
+    std::vector<ECPoint> vector_h; ///< Generators for l.
+};
+
+/** @brief Commitment C, coefficients of l, and square root of the weight. */
+struct Statement {
+    ECPoint commitment;
+    std::vector<ZnElement> c;
+    ZnElement rho;
+};
+
+/** @brief Linear and norm vectors in the opening of C. */
+struct Witness {
+    std::vector<ZnElement> l;
+    std::vector<ZnElement> n;
+};
+
+/** @brief Commitments X and R for each round and the final opening. */
+struct Proof {
+    std::vector<ECPoint> x;
+    std::vector<ECPoint> r;
+    std::vector<ZnElement> l;
+    std::vector<ZnElement> n;
+
+    bool operator==(const Proof& other) const = default;
+
+    friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
+    /** @note Call initialize_proof() with the expected dimensions first. */
+    friend std::istream& operator>>(std::istream& is, Proof& proof);
+};
+
+/**
+ * @brief Derive independent P-256 generators for two nonempty vectors.
+ * @param norm_length Number of entries in n.
+ * @param linear_length Number of entries in l and c.
+ */
+PublicParameters setup(int curve_id, std::size_t norm_length, std::size_t linear_length);
+
+/** @brief Initialize the point and scalar contexts for deserialization. */
+Proof initialize_proof(const PublicParameters& pp);
+
+/**
+ * @brief Prove the weighted norm linear relation by symmetric folding.
+ *
+ * The statement and optional context precede the first X and R in the
+ * Fiat-Shamir transcript. A direct opening of fewer than six scalars
+ * has no challenge and discloses both vectors independently of context.
+ */
+Proof prove(const PublicParameters& pp,
+            const Statement& statement,
+            const Witness& witness,
+            std::string_view context = {});
+
+/** @brief Verify the folded opening with one MSM on the original generators. */
+bool verify(const PublicParameters& pp,
+            const Statement& statement,
+            const Proof& proof,
+            std::string_view context = {});
+
+namespace detail {
+
+/** @brief Reuse the value base u and blinding base H_0 of a range proof. */
+PublicParameters setup(const std::shared_ptr<ECGroup>& group,
+                       const std::shared_ptr<Zn>& ring,
+                       const ECPoint& u, const ECPoint& h0,
+                       std::size_t norm_length, std::size_t linear_length);
+
+/** @brief Initialize a proof using a prefix of the norm generators. */
+Proof initialize_proof(const PublicParameters& pp, std::size_t norm_length);
+
+/** @brief Append a labelled nonzero challenge to the transcript. */
+ZnElement challenge(std::ostringstream& transcript, const Zn& ring,
+                    std::string_view label, unsigned excluded_negatives = 0);
+
+/** @brief Read one fixed-width point in the current Taihang encoding. */
+std::istream& read_point(std::istream& is, ECPoint& point);
+
+/**
+ * @brief Prove an opening determined by the parent transcript.
+ *
+ * The parent binds the public parameters and all inputs determining C,
+ * rho and c. The norm vector uses the first witness.n.size() generators.
+ */
+Proof prove_embedded(const PublicParameters& pp,
+                     const std::vector<ZnElement>& c, const ZnElement& rho,
+                     Witness witness, std::string_view parent_context);
+
+/**
+ * @brief Verify an opening of C = u*p_s + <G, p_n> + <points, scalars>.
+ *
+ * Absorb the public polynomial evaluations and the remaining terms of C
+ * into the final MSM. The length of p_n determines the active generators.
+ */
+bool verify_embedded(const PublicParameters& pp,
+                     const std::vector<ZnElement>& c, const ZnElement& rho,
+                     const ZnElement& p_s, const std::vector<ZnElement>& p_n,
+                     std::vector<const ECPoint*> points, std::vector<ZnElement> scalars,
+                     const Proof& proof, std::string_view parent_context);
+
+} // namespace detail
+} // namespace taihang::zkp::range_proofs::norm_linear
+
+#endif // TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_NORM_LINEAR_PROOF_HPP
