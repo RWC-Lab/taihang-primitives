@@ -6,13 +6,13 @@
  *
  *   P = sum_i g_i * a_i + h * r
  *
- * is either zero or one. 
- * For f_i(X) = alpha_i + a_i*X, 
- * the coefficient of X^2 in f_i(X)*(X - f_i(X)) 
+ * is either zero or one.
+ * For f_i(X) = alpha_i + a_i*X,
+ * the coefficient of X^2 in f_i(X)*(X - f_i(X))
  * is a_i*(1 - a_i). It vanishes for a bit.
  *
- * The prover commits to the two lower coefficients and sends f_i(x) for every i. 
- * The Groth-Kohlweiss verifier also uses these responses 
+ * The prover commits to the two lower coefficients and sends f_i(x) for every i.
+ * The Groth-Kohlweiss verifier also uses these responses
  * to evaluate the index polynomials.
  *****************************************************************************/
 
@@ -85,8 +85,8 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 /**
  * @brief Set up the proof with an existing commitment basis.
  *
- * The caller supplies independent, nonidentity generators in @p group_ctx 
- * and a scalar ring modulo the group order. 
+ * The caller supplies independent, nonidentity generators in @p group_ctx
+ * and a scalar ring modulo the group order.
  * The vector length need not be a power of two.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -118,16 +118,18 @@ namespace detail {
 /**
  * @brief Private randomness and first-round commitments.
  *
- * The parent protocol uses alpha to construct its polynomial commitments 
- * before it derives x. 
- * The prover must keep the random scalars private and use each state only once. 
+ * The parent protocol uses alpha to construct its polynomial commitments
+ * before it derives x.
+ * The prover must keep the random scalars private and use each state only once.
  * Two responses to distinct challenges with the same alpha reveal the committed vector.
  */
 struct ProverState {
     ECPoint a;
     ECPoint c;
     ECPoint d;
+    /// Constant terms in f_i(X) = alpha_i + a_i*X.
     std::vector<ZnElement> alpha;
+    /// Blinding factors of A, C and D, respectively.
     ZnElement r_a;
     ZnElement r_c;
     ZnElement r_d;
@@ -140,7 +142,7 @@ ProverState commit(const PublicParameters& pp, const Witness& witness);
  * @brief Compute f, z_a, and z_c for the challenge supplied by the parent protocol.
  *
  * @note The parent must bind the public parameters, statement, associated data,
- * and all first-round commitments before deriving the nonzero challenge. 
+ * and all first-round commitments before deriving the nonzero challenge.
  * This call consumes @p state.
  */
 Proof respond(const PublicParameters& pp,
@@ -151,7 +153,7 @@ Proof respond(const PublicParameters& pp,
 /**
  * @brief Verify both commitment equations for a given nonzero challenge.
  *
- * The parent verifier reconstructs the challenge from its own transcript. 
+ * The parent verifier reconstructs the challenge from its own transcript.
  * The standalone verify() function derives the challenge from the bit proof.
  */
 bool verify_with_challenge(const PublicParameters& pp,

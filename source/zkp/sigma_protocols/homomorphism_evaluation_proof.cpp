@@ -28,6 +28,8 @@ bool valid_dimensions(const PublicParameters& pp, const Statement& statement) {
            pp.vector_g.size() == pp.vector_length && statement.bases.size() == pp.vector_length;
 }
 
+// The evaluation bases describe the public map F.
+// Include them with P, Q and the two masks before deriving e.
 std::string mask_context(const PublicParameters& pp,
                          const Statement& statement,
                          const Proof& proof,
@@ -82,6 +84,8 @@ std::istream& operator>>(std::istream& is, Proof& proof) {
     return is;
 }
 
+// The two points and the scalar belong to the outer sigma protocol.
+// The four lists of round commitments belong to the equality proof.
 Proof initialize_proof(const PublicParameters& pp) {
     return {ECPoint(pp.group_ctx), ECPoint(pp.group_ctx), ZnElement(pp.ring_ctx),
         {std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)),
@@ -90,6 +94,8 @@ Proof initialize_proof(const PublicParameters& pp) {
          std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)), ZnElement(pp.ring_ctx)}};
 }
 
+// Prove P = <G, a> + u*r and Q = F(a).
+// The response for r removes the blinding term before the two representations are compared.
 Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
@@ -134,7 +140,9 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    if (!valid_dimensions(pp, statement) ||
+    const multi_exponentiation::detail::ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!valid_dimensions(pp, statement) || !ctx.point(statement.p) || !ctx.point(statement.q) ||
+        !ctx.point(proof.a_p) || !ctx.point(proof.a_q) || !ctx.scalar(proof.f) ||
         proof.equality_proof.left_g.size() != pp.rounds ||
         proof.equality_proof.right_g.size() != pp.rounds ||
         proof.equality_proof.left_p.size() != pp.rounds ||
@@ -142,7 +150,7 @@ bool verify(const PublicParameters& pp,
         return false;
     }
 
-    // The verifier obtains both public points from P, Q, 
+    // The verifier obtains both public points from P, Q,
     // the first-round commitments, and the blinding response f.
     const auto input = mask_context(pp, statement, proof, context);
     const auto e = nonzero_challenge(input, *pp.ring_ctx);

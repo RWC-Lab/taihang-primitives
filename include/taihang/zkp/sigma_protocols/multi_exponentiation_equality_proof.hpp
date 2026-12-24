@@ -7,11 +7,11 @@
  *   G = sum_i g_i * a_i,
  *   P = sum_i p_i * a_i
  *
- * with the same exponent vector a. 
- * The prover folds both generator bases with a common Fiat-Shamir challenge in each round. 
+ * with the same exponent vector a.
+ * The prover folds both generator bases with a common Fiat-Shamir challenge in each round.
  * The verifier checks both equations against the same final scalar.
  *
- * As in the single multi-exponentiation argument, 
+ * As in the single multi-exponentiation argument,
  * the parent protocol supplies the masking required for zero knowledge.
  *****************************************************************************/
 
@@ -32,7 +32,7 @@ namespace taihang::zkp::nizk::multi_exponentiation_equality {
 /**
  * @brief Generator bases and arithmetic contexts for the two relations.
  *
- * The two bases have the same power-of-two length. 
+ * The two bases have the same power-of-two length.
  * A parent protocol may supply identity points for coordinates introduced by zero padding.
  */
 struct PublicParameters {
@@ -91,7 +91,7 @@ struct Proof {
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note The caller must initialize the point and scalar contexts 
+     * @note The caller must initialize the point and scalar contexts
      * and size all four vectors to PublicParameters::rounds before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -106,8 +106,8 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 /**
  * @brief Set up the argument with the two bases of a parent protocol.
  *
- * Both bases must use @p group_ctx and have the same power-of-two length. 
- * The scalar modulus must equal the group order. 
+ * Both bases must use @p group_ctx and have the same power-of-two length.
+ * The scalar modulus must equal the group order.
  * The parent protocol specifies any additional requirements on the generators.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -118,11 +118,11 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 /**
  * @brief Prove that G and P have the same exponent vector.
  *
- * Each round appends the four cross commitments to the transcript before deriving x. 
+ * Each round appends the four cross commitments to the transcript before deriving x.
  * Both relations use the folded vector a_L + x*a_R.
  *
  * @param context Optional associated data included in each folding challenge.
- * @note At length one the proof consists of the input scalar. 
+ * @note At length one the proof consists of the input scalar.
  * There is no challenge binding @p context in this case.
  */
 Proof prove(const PublicParameters& pp,
@@ -133,7 +133,7 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify both multi-exponentiation relations.
  *
- * The verifier computes the folding coefficients once and evaluates one MSM for each basis. 
+ * The verifier computes the folding coefficients once and evaluates one MSM for each basis.
  * At length one the two equations reduce to G = g_0 * a_0 and P = p_0 * a_0.
  *
  * @param context Associated data used by the prover.

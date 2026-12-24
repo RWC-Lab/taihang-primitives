@@ -2,9 +2,9 @@
  * @file      any_out_of_many_proof.hpp
  * @brief     ZGSX23 any-out-of-many proof of openings to zero.
  *
- * Given n Pedersen commitments C_i = g*r_i + h*v_i, 
- * the prover demonstrates knowledge of openings to zero at k distinct indices. 
- * The remaining commitments are unrestricted. 
+ * Given n Pedersen commitments C_i = g*r_i + h*v_i,
+ * the prover demonstrates knowledge of openings to zero at k distinct indices.
+ * The remaining commitments are unrestricted.
  * Anonymous PGC uses this protocol for the proof of decoy integrity in Section 6.2.
  *
  * The indication bit vector b satisfies b_i*(b_i - 1) = 0 and sum_i b_i = k.
@@ -99,7 +99,7 @@ struct Proof {
     bool operator!=(const Proof& other) const { return !(*this == other); }
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note The caller must initialize the point and scalar contexts 
+     * @note The caller must initialize the point and scalar contexts
      * and the inner-product proof before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -117,7 +117,7 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 /**
  * @brief Prove knowledge of k openings to zero in @p statement.
  *
- * The witness contains n bits and exactly k blinding factors. 
+ * The witness contains n bits and exactly k blinding factors.
  * The blinding factors follow the increasing order of the indices whose bits are one.
  *
  * @param context Optional associated data that must also be supplied to verify().

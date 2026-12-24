@@ -2,14 +2,14 @@
  * @file      attema_cramer_fehr_proof.hpp
  * @brief     Attema-Cramer-Fehr k-out-of-n proof for discrete logarithms.
  *
- * Let c_1, ..., c_n be public points with common base g. 
- * The prover constructs a polynomial q of degree at most n-k with q(0) = 1 
+ * Let c_1, ..., c_n be public points with common base g.
+ * The prover constructs a polynomial q of degree at most n-k with q(0) = 1
  * and proves the n equations
  *
  *   c_j * q(j) = g * b_j,     j = 1, ..., n.
  *
- * At most n-k of the evaluation points can be roots of q. 
- * At every other point b_j/q(j) is the discrete logarithm of c_j. 
+ * At most n-k of the evaluation points can be roots of q.
+ * At every other point b_j/q(j) is the discrete logarithm of c_j.
  * The amortized proof of Section 4.1 checks all n equations on one vector commitment.
  *****************************************************************************/
 
@@ -56,8 +56,8 @@ struct Statement {
 /**
  * @brief Indices of k distinct public points and their discrete logarithms.
  *
- * The i-th opening satisfies `points[indices[i]] = g * secrets[i]`. 
- * The indices are zero-based, 
+ * The i-th opening satisfies `points[indices[i]] = g * secrets[i]`.
+ * The indices are zero-based,
  * so index j corresponds to evaluation point j+1 in the polynomial q.
  */
 struct Witness {

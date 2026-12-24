@@ -2,13 +2,13 @@
  * @file      fixed_weight_binary_vector_proof.hpp
  * @brief     Logarithmic-size proof for vector commitments to bits with k ones.
  *
- * The protocol for L_kbit in Section 2.4 adds the constraint <a, 1^n> = k 
- * to the two bit constraints. 
+ * The protocol for L_kbit in Section 2.4 adds the constraint <a, 1^n> = k
+ * to the two bit constraints.
  * Adding z^2*1^n to the right vector in Equation (4) contributes
  *
  *   z^2 * <a - z*1^n, 1^n> = z^2 * (k - n*z)
  *
- * to the constant term of the inner-product polynomial. 
+ * to the constant term of the inner-product polynomial.
  * The proof has the same size as the proof for L'_bit.
  *****************************************************************************/
 
@@ -25,7 +25,7 @@
 
 namespace taihang::zkp::nizk::fixed_weight_binary_vector {
 
-// The public weight changes the statement and its Fiat-Shamir input. 
+// The public weight changes the statement and its Fiat-Shamir input.
 // The opening and proof have the same representation as in the logarithmic bit proof.
 using logarithmic_binary_vector::PublicParameters;
 using logarithmic_binary_vector::Witness;
@@ -44,8 +44,8 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 /**
  * @brief Set up the proof with the generator bases of a parent protocol.
  *
- * The two vector bases have the same power-of-two length. 
- * The caller supplies independent, 
+ * The two vector bases have the same power-of-two length.
+ * The caller supplies independent,
  * nonidentity generators in @p group_ctx and a scalar ring module the group order.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -69,7 +69,7 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify the bit and weight constraints with one inner-product argument.
  *
- * The verifier includes k in the Fiat-Shamir input 
+ * The verifier includes k in the Fiat-Shamir input
  * and in the constant coefficient of the inner-product polynomial.
  */
 bool verify(const PublicParameters& pp,
@@ -84,7 +84,8 @@ bool verify(const PublicParameters& pp,
  *
  *   S = G_i + <H, e_i - 1^n> + u*r.
  *
- * The homogeneous and heterogeneous 1-out-of-n range proofs in Figure 8 take the same S as public input. 
+ * The homogeneous and heterogeneous 1-out-of-n range proofs in Figure 8
+ * take the same S as public input.
  * The prover uses one fresh opening for each pair of proofs.
  */
 struct Selector {

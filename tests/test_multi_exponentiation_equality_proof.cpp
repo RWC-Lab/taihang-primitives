@@ -67,6 +67,8 @@ TEST_F(MultiExponentiationEqualityProofTest, SetupReusesParentContextsAndBases) 
 }
 
 TEST_F(MultiExponentiationEqualityProofTest, AcceptsIdentityPaddingInParentBases) {
+    // A parent may pad both maps with identity bases.
+    // The last exponent then contributes zero to both images.
     std::vector<ECPoint> generators_g = pp.g;
     std::vector<ECPoint> generators_p = pp.p;
     generators_g.back() = pp.group_ctx->get_infinity();
@@ -111,7 +113,7 @@ TEST_F(MultiExponentiationEqualityProofTest, AcceptsZeroAndModularBoundaryWitnes
 }
 
 TEST_F(MultiExponentiationEqualityProofTest, RejectsDifferentWitnessesForTheTwoRelations) {
-    // Changing one exponent preserves the two individual representations 
+    // Changing one exponent preserves the two individual representations
     // but breaks the equality of their exponent vectors.
     multi_exp_eq::Witness other = witness;
     other.a[0] += pp.ring_ctx->get_one();
@@ -158,6 +160,8 @@ TEST_F(MultiExponentiationEqualityProofTest, BindsAssociatedContextAndBothGenera
     const multi_exp_eq::Proof proof = multi_exp_eq::prove(pp, statement, witness, "session-a");
     EXPECT_TRUE(multi_exp_eq::verify(pp, statement, proof, "session-a"));
     EXPECT_FALSE(multi_exp_eq::verify(pp, statement, proof, "session-b"));
+    // Change one basis at a time.
+    // The coefficient at position i must refer to the same witness coordinate in both equations.
     multi_exp_eq::PublicParameters changed = pp;
     std::swap(changed.g[0], changed.g[1]);
     EXPECT_FALSE(multi_exp_eq::verify(changed, statement, proof, "session-a"));
@@ -264,6 +268,8 @@ TEST(MultiExponentiationEqualityProofStandaloneTest, HandlesSingleElementAndExpo
     EXPECT_TRUE(proof.left_p.empty());
     EXPECT_TRUE(proof.right_p.empty());
     EXPECT_EQ(proof.a, witness.a[0]); // No folding takes place at length one.
+    // No folding challenge is derived at length one.
+    // The two public equations can be checked directly with the transmitted exponent.
     ASSERT_TRUE(multi_exp_eq::verify(pp, statement, proof, "first"));
     EXPECT_TRUE(multi_exp_eq::verify(pp, statement, proof, "second"));
     multi_exp_eq::Statement changed = statement;
@@ -292,6 +298,9 @@ TEST(MultiExponentiationEqualityProofStandaloneTest, TwoElementFoldMatchesBothDi
     ASSERT_EQ(proof.right_g.size(), 1U);
     ASSERT_EQ(proof.left_p.size(), 1U);
     ASSERT_EQ(proof.right_p.size(), 1U);
+
+    // For two entries the two cross terms on each basis can be checked directly
+    // before using the common challenge.
     EXPECT_EQ(proof.left_g[0], pp.g[0] * witness.a[1]);
     EXPECT_EQ(proof.right_g[0], pp.g[1] * witness.a[0]);
     EXPECT_EQ(proof.left_p[0], pp.p[0] * witness.a[1]);

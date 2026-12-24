@@ -7,6 +7,8 @@
 
 #include <openssl/obj_mac.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <ios>
 #include <istream>
@@ -101,34 +103,11 @@ bool Proof::operator==(const Proof& other) const {
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    const std::uint64_t count = static_cast<std::uint64_t>(proof.left.size());
-    os.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    for (const ECPoint& point : proof.left) {
-        os << point;
-    }
-    for (const ECPoint& point : proof.right) {
-        os << point;
-    }
-    return os << proof.a;
+    return detail::write_point_vectors(os, {proof.left, proof.right}) << proof.a;
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
-    std::uint64_t count = 0;
-    if (!is.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-        return is;
-    }
-    // Check the encoded round count against the initialized proof.
-    if (count != proof.left.size() || count != proof.right.size()) {
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    for (std::size_t i = 0; i < proof.left.size() && is; ++i) {
-        is >> proof.left[i];
-    }
-    for (std::size_t i = 0; i < proof.right.size() && is; ++i) {
-        is >> proof.right[i];
-    }
-    if (is) {
+    if (detail::read_point_vectors(is, {proof.left, proof.right})) {
         is >> proof.a;
     }
     return is;
@@ -155,11 +134,15 @@ Proof prove(const PublicParameters& pp,
         ZnElement(pp.ring_ctx)
     };
 
+    // Work on copies of the basis and the opening.
+    // The verifier later expands the folded generator on the original basis.
     std::vector<ECPoint> current_g = pp.g;
     ScalarVector current_a = witness.a;
 
     auto transcript = initial_transcript(pp, statement, context);
 
+    // For a single generator there are no cross terms.
+    // The opening is already the final scalar.
     for (std::size_t round = 0; round < pp.rounds; ++round) {
         const std::size_t half = current_g.size() / 2;
         std::vector<const ECPoint*> points(half, nullptr);
@@ -204,11 +187,12 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    const std::size_t rounds = folding_rounds(pp.vector_length);
-    if (!is_pow2(pp.vector_length) ||
-        pp.g.size() != pp.vector_length ||
-        pp.rounds != rounds ||
-        proof.left.size() != pp.rounds || proof.right.size() != pp.rounds) {
+    const detail::ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!is_pow2(pp.vector_length) || pp.g.size() != pp.vector_length ||
+        pp.rounds != folding_rounds(pp.vector_length) ||
+        proof.left.size() != pp.rounds || proof.right.size() != pp.rounds ||
+        !ctx.point(statement.g) || !ctx.scalar(proof.a) ||
+        !ctx.points(proof.left) || !ctx.points(proof.right)) {
         return false;
     }
 
@@ -223,7 +207,7 @@ bool verify(const PublicParameters& pp,
         const ZnElement x = detail::nonzero_challenge(transcript.str(), *pp.ring_ctx);
         challenges[round] = x;
 
-        // The left half acquires a factor x and the right half retains its coefficient. 
+        // The left half acquires a factor x and the right half retains its coefficient.
         // Expand in reverse order to avoid overwriting an input coefficient.
         const std::size_t previous = weights.size();
         weights.resize(2 * previous, one);
@@ -233,7 +217,7 @@ bool verify(const PublicParameters& pp,
         }
     }
 
-    // Each subsequent round multiplies the current point by its challenge. 
+    // Each subsequent round multiplies the current point by its challenge.
     // Thus the coefficient of R_r is the product of the challenges after round r,
     // and that of L_r has the additional factor x_r^2.
     ScalarVector suffix(pp.rounds + 1, one);
@@ -263,12 +247,104 @@ bool verify(const PublicParameters& pp,
 
 namespace detail {
 
+namespace {
+
+// Encode the least significant byte first, independently of the host byte order.
+std::array<char, 8> encode_count(std::uint64_t count) {
+    std::array<char, 8> bytes{};
+    for (char& byte : bytes) {
+        byte = static_cast<char>(count & 0xff);
+        count >>= 8;
+    }
+    return bytes;
+}
+
+// One count describes all point vectors. Check every length before reading the first point.
+bool same_length(const auto& vectors) {
+    return vectors.size() != 0 &&
+           std::all_of(vectors.begin(), vectors.end(), [&](const auto points) {
+               return points.size() == vectors.begin()->size();
+           });
+}
+
+} // namespace
+
+void write_count(std::ostream& os, std::size_t count) {
+    const auto bytes = encode_count(count);
+    os.write(bytes.data(), bytes.size());
+}
+
+bool read_count(std::istream& is, std::size_t expected) {
+    // The proof dimensions are public. No allocation depends on the encoded count.
+    std::array<char, 8> bytes{};
+    if (!is.read(bytes.data(), bytes.size()) || bytes != encode_count(expected)) {
+        is.setstate(std::ios::failbit);
+        return false;
+    }
+    return true;
+}
+
+std::ostream& write_point_vectors(std::ostream& os,
+                                  std::initializer_list<std::span<const ECPoint>> vectors) {
+    if (!same_length(vectors)) {
+        os.setstate(std::ios::failbit);
+        return os;
+    }
+    write_count(os, vectors.begin()->size());
+    for (const auto points : vectors) {
+        for (const ECPoint& point : points) {
+            os << point;
+        }
+    }
+    return os;
+}
+
+std::istream& read_point_vectors(std::istream& is,
+                                 std::initializer_list<std::span<ECPoint>> vectors) {
+    if (!same_length(vectors)) {
+        is.setstate(std::ios::failbit);
+        return is;
+    }
+    if (!read_count(is, vectors.begin()->size())) {
+        return is;
+    }
+    for (const auto points : vectors) {
+        for (ECPoint& point : points) {
+            if (!(is >> point)) {
+                return is;
+            }
+        }
+    }
+    return is;
+}
+
+// Check the actual group and ring contexts before combining inputs from several proofs.
+// A scalar must also lie in [0, q).
+bool ProofContext::point(const ECPoint& p) const {
+    return group && p.group_ctx == group && p.pt_ptr && p.is_on_curve();
+}
+
+bool ProofContext::scalar(const ZnElement& x) const {
+    return ring && x.ring_ctx == ring && x.value.bn_ptr &&
+           x.value.is_non_negative() && x.value < ring->modulus;
+}
+
+bool ProofContext::points(const std::vector<ECPoint>& v) const {
+    return std::all_of(v.begin(), v.end(), [this](const ECPoint& p) { return point(p); });
+}
+
+bool ProofContext::scalars(const std::vector<ZnElement>& v) const {
+    return std::all_of(v.begin(), v.end(), [this](const ZnElement& x) { return scalar(x); });
+}
+
 void require(bool condition, const char* message) {
     if (!condition) {
         throw std::invalid_argument(message);
     }
 }
 
+// Compute <g, a> + <h, b> + u*r in one MSM.
+// The caller supplies matching lengths for each pair of vectors.
 ECPoint commit_vectors(const std::vector<ECPoint>& g,
                        const std::vector<ECPoint>& h,
                        const ECPoint& u,
@@ -289,6 +365,7 @@ ECPoint commit_vectors(const std::vector<ECPoint>& g,
     return ec_point_msm(points, scalars);
 }
 
+// The single-vector commitment uses the same convention, with u*r last.
 ECPoint commit_vector(const std::vector<ECPoint>& g,
                       const ECPoint& u,
                       const std::vector<ZnElement>& a,
@@ -313,6 +390,7 @@ ECPoint derive_generator(const std::string& label, const ECGroup& group) {
     return hash_to_curve_fast(label, group);
 }
 
+// The entry at index i is base^i, including the constant term at index zero.
 std::vector<ZnElement> powers(std::size_t length, const ZnElement& base) {
     std::vector<ZnElement> result(length, base.ring_ctx->get_one());
     for (std::size_t i = 1; i < length; ++i) {
@@ -329,6 +407,7 @@ std::size_t folding_rounds(std::size_t vector_length) {
     return rounds;
 }
 
+// Both vectors must have the same positive length and use the same scalar field.
 ZnElement dot(const std::vector<ZnElement>& a, const std::vector<ZnElement>& b) {
     ZnElement result = a.front().ring_ctx->get_zero();
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -337,6 +416,8 @@ ZnElement dot(const std::vector<ZnElement>& a, const std::vector<ZnElement>& b) 
     return result;
 }
 
+// Some protocols use inverse powers of the challenge.
+// For these transcripts a zero hash value is mapped to one.
 ZnElement nonzero_challenge(const std::string& transcript, const Zn& ring) {
     const ZnElement result = hash_to_zn(transcript, ring);
     return result.value.is_zero() ? ring.get_one() : result;

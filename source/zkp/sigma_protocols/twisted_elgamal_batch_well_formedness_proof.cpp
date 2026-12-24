@@ -13,6 +13,8 @@ using multi_exponentiation::detail::require;
 
 namespace noon = koon::heterogeneous_noon;
 
+// For each public key, relate the two components of its ciphertext to the same pair (r_j, v_j).
+// This relation places no bound on v_j.
 bool relation(const PublicParameters& pp,
               const Statement& statement,
               noon::Statement& result) {
@@ -38,6 +40,8 @@ bool relation(const PublicParameters& pp,
             ct.c1.group_ctx != enc.group_ctx.get() || ct.c2.group_ctx != enc.group_ctx.get()) {
             return false;
         }
+
+        // Store the matrix by rows and its image in ciphertext order.
         result.bases.push_back({key, zero, enc.g, enc.h});
         result.outputs.push_back({ct.c1, ct.c2});
     }
@@ -56,6 +60,9 @@ PublicParameters setup(const pke::twisted_elgamal::PublicParameters& encryption,
             !encryption.g.is_at_infinity() && !encryption.h.is_at_infinity() &&
             encryption.g != encryption.h,
             "invalid Twisted ElGamal batch bases");
+
+    // Every participant supplies two input scalars and two output points.
+    // All n encryptions must satisfy their equations, including encryptions of zero.
     return {encryption, noon::setup(group, encryption.ring_ctx, count, 2, 2)};
 }
 

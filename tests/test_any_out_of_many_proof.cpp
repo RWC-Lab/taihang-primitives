@@ -19,6 +19,9 @@ protected:
     AnyOutOfManyProofTest()
         : pp(protocol::setup(NID_X9_62_prime256v1, 4)),
           randomness(gen_random_znelement_vector(pp.ring_ctx, 4)) {
+        // Only C_1 opens to zero.
+        // The bit vector has four entries,
+        // whereas the list of openings contains only the blinding factor of C_1.
         for (std::size_t j = 0; j < 4; ++j) {
             const ZnElement value(pp.ring_ctx, BigInt(uint64_t{j == 1 ? 0 : j + 2}));
             statement.commitments.push_back(ec_point_msm(pp.g, randomness[j], pp.h, value));
@@ -84,6 +87,9 @@ TEST_F(AnyOutOfManyProofTest, SerializationRoundTripAndTruncation) {
 
 TEST_F(AnyOutOfManyProofTest, RejectsInvalidCountAndPackedOpeningLength) {
     EXPECT_THROW(protocol::setup(NID_X9_62_prime256v1, 3), std::invalid_argument);
+
+    // A one in the indication vector consumes exactly one opening.
+    // Removing that scalar leaves the public dimensions unchanged.
     auto incomplete = witness;
     incomplete.randomness.clear();
     EXPECT_THROW(protocol::prove(pp, statement, incomplete), std::invalid_argument);
@@ -98,7 +104,7 @@ TEST_F(AnyOutOfManyProofTest, RejectsMalformedDimensions) {
 }
 
 TEST_F(AnyOutOfManyProofTest, AcceptsEmptySelectionAndRejectsWrongCardinality) {
-    // With no decoy accounts the indication bit vector has n zero entries 
+    // With no decoy accounts the indication bit vector has n zero entries
     // and the list of blinding factors is empty.
     statement.count = 0;
     witness.bits.assign(4, pp.ring_ctx->get_zero());
@@ -110,6 +116,7 @@ TEST_F(AnyOutOfManyProofTest, AcceptsEmptySelectionAndRejectsWrongCardinality) {
 }
 
 TEST_F(AnyOutOfManyProofTest, AcceptsAllOpeningsAndBindsTheirOrder) {
+    // At k = n the packed list of openings coincides with the list of all n blinding factors.
     statement.count = 4;
     witness.bits.assign(4, pp.ring_ctx->get_one());
     witness.randomness = randomness;
@@ -118,6 +125,9 @@ TEST_F(AnyOutOfManyProofTest, AcceptsAllOpeningsAndBindsTheirOrder) {
     }
     const auto proof = protocol::prove(pp, statement, witness);
     EXPECT_TRUE(protocol::verify(pp, statement, proof));
+
+    // All points still open to zero after the permutation,
+    // but their positions in the original transcript have changed.
     std::swap(statement.commitments.front(), statement.commitments.back());
     EXPECT_FALSE(protocol::verify(pp, statement, proof));
 }

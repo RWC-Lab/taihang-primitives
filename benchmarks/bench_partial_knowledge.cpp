@@ -3,7 +3,7 @@
  * @brief     Benchmark suite for proofs of partial knowledge.
  *
  * The benchmark measures proof generation and verification separately.
- * Public-parameter setup, statement construction, and serialization 
+ * Public-parameter setup, statement construction, and serialization
  * are outside the timed regions.
  *****************************************************************************/
 
@@ -21,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <taihang/common/config.hpp>
@@ -31,6 +32,8 @@
 #include <taihang/zkp/k_out_of_n_protocols/heterogeneous_koon_range_proof.hpp>
 #include <taihang/zkp/k_out_of_n_protocols/heterogeneous_noon_proof.hpp>
 #include <taihang/zkp/k_out_of_n_protocols/homogeneous_1oon_range_proof.hpp>
+#include <taihang/zkp/k_out_of_n_protocols/homogeneous_koon_range_proof.hpp>
+#include <taihang/zkp/range_proofs/aggregate_bullet_proof_plus_plus.hpp>
 #include <taihang/zkp/range_proofs/aggregate_range_proof.hpp>
 #include <taihang/zkp/sigma_protocols/fixed_weight_binary_vector_proof.hpp>
 #include <taihang/zkp/sigma_protocols/twisted_elgamal_batch_well_formedness_proof.hpp>
@@ -42,6 +45,8 @@ namespace binary = zkp::nizk::fixed_weight_binary_vector;
 namespace gk = zkp::koon::groth_kohlweiss;
 namespace any = zkp::koon::any_out_of_many;
 namespace debit = zkp::koon::homogeneous_1oon_range;
+namespace recipients = zkp::koon::homogeneous_range;
+namespace weighted = zkp::range_proofs::aggregate_bulletproof_plus_plus;
 namespace sender = zkp::koon::heterogeneous_1oon_range;
 namespace maps = zkp::koon::heterogeneous_range;
 namespace all = zkp::koon::heterogeneous_noon;
@@ -53,6 +58,7 @@ using Milliseconds = std::chrono::duration<double, std::milli>;
 
 constexpr int kCurve = NID_X9_62_prime256v1;
 constexpr std::size_t kBits = 32;
+constexpr std::string_view kContext = "partial-knowledge-benchmark";
 
 struct Benchmark {
     std::size_t iterations;
@@ -68,12 +74,19 @@ struct Benchmark {
              const Witness& witness) const {
         double prove_ms = 0;
         double verify_ms = 0;
-        auto proof = initialize_proof(pp);
+        // Warm up the prover and verifier once on the same statement.
+        auto proof = prove(pp, statement, witness, kContext);
+        if (!verify(pp, statement, proof, kContext)) {
+            throw std::runtime_error("proof verification failed during warmup");
+        }
+
+        // Time each fresh proof and its verification separately.
+        // The encoding check below uses the last proof and contributes to neither time.
         for (std::size_t i = 0; i < iterations; ++i) {
             const auto start = Clock::now();
-            proof = prove(pp, statement, witness, name);
+            proof = prove(pp, statement, witness, kContext);
             const auto generated = Clock::now();
-            const bool valid = verify(pp, statement, proof, name);
+            const bool valid = verify(pp, statement, proof, kContext);
             const auto verified = Clock::now();
             if (!valid) {
                 throw std::runtime_error("proof verification failed");
@@ -84,10 +97,11 @@ struct Benchmark {
         std::stringstream wire;
         auto decoded = initialize_proof(pp);
         if (!(wire << proof) || !(wire >> decoded) || decoded != proof ||
-            wire.peek() != std::char_traits<char>::eof() || !verify(pp, statement, decoded, name)) {
+            wire.peek() != std::char_traits<char>::eof() ||
+            !verify(pp, statement, decoded, kContext)) {
             throw std::runtime_error("proof round trip failed");
         }
-        // The number of selected indices and the number of range proof inputs need not equal the threshold k.
+        // The heterogeneous proof has k selected indices but n range inputs.
         std::cout << name << ',' << n << ',' << k << ',';
         if (selected) {
             std::cout << *selected;
@@ -102,6 +116,8 @@ struct Benchmark {
     }
 };
 
+// Groth-Kohlweiss selects a single zero opening.
+// The any-out-of-many statement specifies the public number k of zero openings.
 void zero_openings(const Benchmark& bench) {
     const auto gk_pp = gk::setup(kCurve, bench.n);
     const gk::Witness one{bench.n - 1, gk_pp.ring_ctx->gen_random()};
@@ -132,7 +148,11 @@ void one_out_of_n(const Benchmark& bench) {
     debit::Statement commitments{sp.group_ctx->gen_random(bench.n), selector};
     commitments.commitments[opening.index] = ec_point_msm(sp.g, payment.randomness, sp.h, amount);
     bench.run("homogeneous_1oon_range", 1, 1, pp, commitments, payment);
+    const auto bpp_debit = debit::setup_bp_plus_plus(sp, kBits, debit::Interval::Positive);
+    bench.run("homogeneous_1oon_range_bp++", 1, 1, bpp_debit, commitments, payment);
 
+    // Use a two-input map as in the solvency proof.
+    // The first coordinate is a field element and the second is the bounded amount.
     const auto sender_pp = sender::setup(sp, kBits, 1);
     sender::Statement statement;
     statement.selector = selector;
@@ -147,17 +167,36 @@ void one_out_of_n(const Benchmark& bench) {
             row[2 * j], witness.preimage[0], row[2 * j + 1], amount);
     }
     bench.run("heterogeneous_1oon_range", 1, 1, sender_pp, statement, witness);
+    const auto bpp_sender = sender::setup_bp_plus_plus(sp, kBits, 1);
+    bench.run("heterogeneous_1oon_range_bp++", 1, 1, bpp_sender, statement, witness);
+}
+
+void positive_openings(const Benchmark& bench) {
+    const auto pp = recipients::setup(kCurve, bench.n, bench.k, kBits,
+                                      recipients::Interval::Positive);
+    const auto& sp = pp.subset;
+    recipients::Statement statement{sp.group_ctx->gen_random(bench.n)};
+    recipients::Witness witness;
+    for (std::size_t i = 0; i < bench.k; ++i) {
+        witness.indices.push_back(i);
+        witness.values.push_back(sp.ring_ctx->get_one());
+        witness.randomness.push_back(sp.ring_ctx->gen_random());
+        statement.commitments[i] = sp.g * witness.randomness.back() + sp.h;
+    }
+    bench.run("homogeneous_koon_range", bench.k, bench.k, pp, statement, witness);
+    const auto bpp = recipients::setup_bp_plus_plus(sp.group_ctx, sp.ring_ctx, sp.g, sp.h,
+        bench.n, bench.k, kBits, recipients::Interval::Positive);
+    bench.run("homogeneous_koon_range_bp++", bench.k, bench.k, bpp, statement, witness);
 }
 
 void linear_maps(const Benchmark& bench) {
     const auto pp = maps::setup(kCurve, bench.n, bench.k, 2, 2, kBits, 1);
     const auto& cp = pp.core.commitment;
-    const auto noon_pp = all::setup(cp.group_ctx, cp.ring_ctx, bench.n, 2, 2);
     maps::Statement statement;
     maps::Witness selected;
     all::Witness every;
 
-    // The k-out-of-n proof bounds the second input of each selected homomorphism. 
+    // The k-out-of-n proof bounds the second input of each selected homomorphism.
     // The n-out-of-n proof uses all preimages of the same homomorphisms.
     for (std::size_t i = 0; i < bench.n; ++i) {
         const auto row = cp.group_ctx->gen_random(4);
@@ -174,7 +213,15 @@ void linear_maps(const Benchmark& bench) {
         }
     }
     bench.run("heterogeneous_koon_range", bench.k, bench.n, pp, statement, selected);
+    const auto noon_pp = all::setup(cp.group_ctx, cp.ring_ctx, bench.n, 2, 2);
     bench.run("heterogeneous_noon", bench.n, std::nullopt, noon_pp, statement, every);
+
+    // Reuse the same maps, preimages, indices and blinding factors in both range arguments.
+    const auto& sp = pp.core.selection;
+    const maps::BPPlusPlusParameters bpp{
+        pp.core, weighted::setup(sp.group_ctx, sp.ring_ctx, sp.g, sp.h, kBits, bench.n),
+        pp.range_coordinate};
+    bench.run("heterogeneous_koon_range_bp++", bench.k, bench.n, bpp, statement, selected);
 }
 
 void subproofs(const Benchmark& bench) {
@@ -189,7 +236,14 @@ void subproofs(const Benchmark& bench) {
         sum.aggregate = sum.aggregate + range.h;
     }
     bench.run("aggregate_range", std::nullopt, bench.k, range, sum, opening);
+    const auto bpp = weighted::setup(
+        range.group_ctx, range.ring_ctx, range.g, range.h, kBits, bench.k);
+    bench.run("aggregate_range_bp++", std::nullopt, bench.k, bpp,
+              weighted::Statement{sum.aggregate, sum.weights},
+              weighted::Witness{opening.values, opening.randomness});
 
+    // Prepare all n encryptions before timing the proof.
+    // The cost of generating keys and ciphertexts is excluded.
     const auto enc = encryption::setup(kCurve, kBits);
     const auto pp = formation::setup(enc, bench.n);
     formation::Statement statement;
@@ -234,6 +288,7 @@ int main(int argc, char** argv) {
                      "prove_ms,verify_ms,proof_bytes,result\n";
         zero_openings(bench);
         one_out_of_n(bench);
+        positive_openings(bench);
         linear_maps(bench);
         subproofs(bench);
     } catch (const std::exception& error) {

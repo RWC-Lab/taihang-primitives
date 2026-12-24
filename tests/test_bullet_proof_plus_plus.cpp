@@ -44,6 +44,8 @@ Instance instance(const bpp::PublicParameters& pp, const std::vector<std::uint64
 class BulletProofPlusPlusTest : public ::testing::Test {
 protected:
     bpp::PublicParameters pp = bpp::setup(kCurve, 32, 8);
+
+    // Exercise carries into the second and third hexadecimal digits within a single proof.
     Instance input = instance(pp, {0, 15, 16, 255, 256});
 };
 
@@ -75,8 +77,8 @@ TEST_F(BulletProofPlusPlusTest, AcceptsFiveCommitments) {
 }
 
 TEST(BulletProofPlusPlusStandaloneTest, IndependentP256Vector) {
-    // Independent affine P-256 calculation for v = 0x0123456789abcdef,
-    // r = 7. Interpolate T^2 f(T) at 1,...,9 to obtain the error rows,
+    // Independent affine P-256 calculation for v = 0x0123456789abcdef, r = 7.
+    // Interpolate T^2 f(T) at 1,...,9 to obtain the error rows,
     // then interpolate each folding commitment at gamma = 0,1.
     const auto pp = bpp::setup(kCurve, 64, 1);
     const ZnElement v(pp.ring_ctx, BigInt(0x0123456789abcdefULL));
@@ -128,14 +130,22 @@ TEST(BulletProofPlusPlusStandaloneTest, AggregatesPaddedAndFullDigitBlocks) {
             SCOPED_TRACE(::testing::Message() << bits << " bits, " << m << " values");
             const auto maximum = UINT64_MAX >> (64 - bits);
             std::vector<std::uint64_t> values(m, maximum);
-            for (std::size_t i = 1; i < m; ++i) values[i] = i % 2 == 0 ? 0 : i;
+            for (std::size_t i = 1; i < m; ++i) {
+                values[i] = i % 2 == 0 ? 0 : i;
+            }
             const auto [statement, witness] = instance(pp, values);
             const auto proof = bpp::prove(pp, statement, witness, "batch");
             ASSERT_TRUE(bpp::verify(pp, statement, proof, "batch"));
 
+            // Derive the encoded size from the number of four-bit digits.
+            // The multiplicities alone need fifteen coordinates,
+            // hence a minimum padded length of sixteen.
             const auto n = std::bit_ceil(std::max<std::size_t>(16, m * bits / 4));
             const auto rounds = std::max<std::size_t>(3, static_cast<std::size_t>(
                 std::bit_width(n)) - 3);
+
+            // The four circuit points precede one pair per fold.
+            // The eight linear coordinates have reduced to one by the third fold.
             const auto points = 4 + 2 * rounds;
             const auto scalars = 1 + (n >> rounds);
             std::stringstream bytes;
@@ -217,16 +227,20 @@ TEST(BulletProofPlusPlusStandaloneTest, SupportsAllDigitWidths) {
 TEST_F(BulletProofPlusPlusTest, VerifiesWithIndependentlyDerivedParameters) {
     const auto proof = bpp::prove(pp, input.statement, input.witness, "payment");
     std::stringstream wire;
-    for (const auto& v : input.statement.commitments) wire << v;
+    for (const auto& v : input.statement.commitments) {
+        wire << v;
+    }
     wire << proof;
 
-    // The receiver has its own group and scalar ring. Only the active
-    // portion of the generator basis must agree with that of the sender.
+    // The receiver has its own group and scalar ring.
+    // Only the active portion of the generator basis must agree with that of the sender.
     const auto count = input.statement.commitments.size();
     const auto receiver = bpp::setup(kCurve, 32, count);
     bpp::Statement statement;
     statement.commitments.resize(count, ECPoint(receiver.group_ctx));
-    for (auto& point : statement.commitments) ASSERT_TRUE(wire >> point);
+    for (auto& point : statement.commitments) {
+        ASSERT_TRUE(wire >> point);
+    }
     auto decoded = bpp::initialize_proof(receiver, count);
     ASSERT_TRUE(wire >> decoded);
     EXPECT_EQ(wire.peek(), std::char_traits<char>::eof());
@@ -261,8 +275,8 @@ TEST_F(BulletProofPlusPlusTest, BindsOrderCountWidthAndBinaryContext) {
     changed.commitments.push_back(pp.group_ctx->get_infinity());
     EXPECT_FALSE(bpp::verify(pp, changed, proof, context));
 
-    // A single 32-bit and a single 64-bit range proof have identical
-    // lengths, even though they prove different statements.
+    // A single 32-bit and a single 64-bit range proof have identical lengths,
+    // even though they prove different statements.
     const auto wider = bpp::setup(pp.group_ctx, pp.ring_ctx, pp.g, pp.h, 64, 1);
     const auto one = instance(pp, {15});
     const auto short_proof = bpp::prove(pp, one.statement, one.witness);
@@ -346,10 +360,18 @@ TEST_F(BulletProofPlusPlusTest, ChecksEveryTruncationAndNoncanonicalEncoding) {
     out << proof;
     const auto bytes = out.str();
     auto decoded = bpp::initialize_proof(pp, input.witness.values.size());
+    const auto previous = decoded;
+
+    // A prefix that ends inside the norm proof
+    // must leave the four circuit commitments unchanged as well.
     for (std::size_t length = 0; length < bytes.size(); ++length) {
         std::istringstream truncated(bytes.substr(0, length));
-        EXPECT_FALSE(truncated >> decoded);
+        ASSERT_FALSE(truncated >> decoded);
+        ASSERT_EQ(decoded, previous) << "prefix length " << length;
     }
+
+    // The fixed-width encoding of the identity has only zero bytes.
+    // A zero prefix with a nonzero second byte is invalid.
     auto changed = bytes;
     changed[0] = 0;
     changed[1] = 1;
@@ -363,10 +385,43 @@ TEST_F(BulletProofPlusPlusTest, ChecksEveryTruncationAndNoncanonicalEncoding) {
     changed.replace(changed.size() - size, size, size, '\xff');
     std::istringstream scalar(changed);
     EXPECT_FALSE(scalar >> decoded);
+    EXPECT_EQ(decoded, previous);
     std::istringstream stream(bytes + "next");
     ASSERT_TRUE(stream >> decoded);
     EXPECT_EQ(stream.peek(), 'n');
     EXPECT_EQ(proof, decoded);
+}
+
+TEST_F(BulletProofPlusPlusTest, ChecksTheOpeningBeforeConsumingTheProverState) {
+    bpp::Proof proof;
+    auto state = bpp::detail::prepare(pp, input.witness.values, proof);
+
+    // Change one input at a time.
+    // A rejected call must leave the openings available for the next check
+    // before the successful response consumes them.
+    auto wrong = input.witness;
+    const auto other = bpp::setup(kCurve, 32, 8);
+    wrong.values[0] = other.ring_ctx->get_zero();
+    std::ostringstream transcript;
+    EXPECT_THROW(bpp::detail::respond(pp, input.statement, wrong, {}, std::move(state),
+                                     proof, transcript), std::invalid_argument);
+    const auto saved = state.output.r.back();
+    state.output.r.back() = other.ring_ctx->get_one();
+    EXPECT_THROW(bpp::detail::respond(pp, input.statement, input.witness, {}, std::move(state),
+                                     proof, transcript), std::invalid_argument);
+    state.output.r.back() = saved;
+    const auto digit = state.digits.back();
+    state.digits.back() = 16;
+    EXPECT_THROW(bpp::detail::respond(pp, input.statement, input.witness, {}, std::move(state),
+                                     proof, transcript), std::invalid_argument);
+    state.digits.back() = digit;
+    EXPECT_TRUE(transcript.view().empty());
+    bpp::detail::respond(pp, input.statement, input.witness, {}, std::move(state),
+                         proof, transcript);
+    std::ostringstream verifier;
+    EXPECT_TRUE(bpp::detail::verify_embedded(pp, input.statement, {}, proof, verifier));
+    EXPECT_THROW(bpp::detail::respond(pp, input.statement, input.witness, {}, std::move(state),
+                                     proof, transcript), std::invalid_argument);
 }
 
 } // namespace

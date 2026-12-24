@@ -2,15 +2,15 @@
  * @file      homogeneous_koon_proof.hpp
  * @brief     Homogeneous k-out-of-n proof.
  *
- * Figure 4 generalizes the Groth-Kohlweiss 1-out-of-n proof to k distinct commitments. 
+ * Figure 4 generalizes the Groth-Kohlweiss 1-out-of-n proof to k distinct commitments.
  * For n = 2^m the prover knows indices l_i and openings (r_i, v_i) satisfying
  *
  *   C_{l_i} = g*r_i + h*v_i,     i = 1, ..., k.
  *
- * The prover commits to the binary representations of the indices in B 
- * and to the indication bit vector s of the subset in P. 
- * Equation (8) gives a random linear combination of the k commitments. 
- * Equation (9) relates the same indices to s. 
+ * The prover commits to the binary representations of the indices in B
+ * and to the indication bit vector s of the subset in P.
+ * Equation (8) gives a random linear combination of the k commitments.
+ * Equation (9) relates the same indices to s.
  * Proving that every entry of s is a bit rules out repeated indices.
  *****************************************************************************/
 
@@ -72,8 +72,9 @@ struct Witness {
 /**
  * @brief Commitments and responses common to Figures 4 and 5.
  *
- * The linear-size bit proof applies to the k*m bits committed in B. 
- * The logarithmic-size bit proof applies to the n entries of the indication bit vector committed in P. 
+ * The linear-size bit proof applies to the k*m bits committed in B.
+ * The logarithmic-size bit proof applies to the n entries
+ * of the indication bit vector committed in P.
  * The two lists of correction terms relate these commitments to the same index polynomials.
  */
 struct SelectionProof {
@@ -102,8 +103,8 @@ struct Proof : SelectionProof {
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note Use initialize_proof() before reading. 
-     * Each list of correction terms has m entries, the linear proof has k*m bit responses, 
+     * @note Use initialize_proof() before reading.
+     * Each list of correction terms has m entries, the linear proof has k*m bit responses,
      * and the inner-product argument has m folding rounds.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -158,8 +159,10 @@ using ScalarVector = std::vector<ZnElement>;
 
 /** @brief Private openings and random masks for one execution of the protocol. */
 struct ProverState {
+    /// Opening of B and the masks used in the k sets of index polynomials.
     nizk::linear_binary_vector::Witness indices;
     nizk::linear_binary_vector::detail::ProverState linear;
+    /// Opening of P with one entry for each of the n public commitments.
     nizk::logarithmic_binary_vector::Witness incidence;
     ScalarVector rho;   ///< Blinding factors alpha_d of C_c in Figure 4.
     ScalarVector alpha; ///< Blinding factors rho_d of C_p in Figure 4.
@@ -168,6 +171,7 @@ struct ProverState {
 
 /** @brief Points and scalars of the MSM for the aggregate commitment. */
 struct Aggregate {
+    /// The MSM borrows its bases from the statement and the selection proof.
     std::vector<const ECPoint*> points;
     ScalarVector scalars;
 };
@@ -189,7 +193,7 @@ void append_first(std::ostream& out,
 /**
  * @brief Compute the two lists of correction terms.
  *
- * Figure 4 uses fresh coefficients of both g and h in C_c. 
+ * Figure 4 uses fresh coefficients of both g and h in C_c.
  * Figure 5 omits the coefficient of h so the range proof can use the committed values.
  */
 void correct(const PublicParameters& pp,
@@ -211,7 +215,7 @@ ZnElement respond(const PublicParameters& pp,
 /**
  * @brief Verify the bit proofs and Equation (9) and reconstruct the left side of Equation (8).
  *
- * The caller checks the opening or incorporates the resulting MSM into a range proof. 
+ * The caller checks the opening or incorporates the resulting MSM into a range proof.
  * The points refer to the supplied parameters, statement, and proof.
  */
 bool verify_and_aggregate(const PublicParameters& pp,

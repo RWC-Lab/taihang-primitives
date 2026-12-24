@@ -29,6 +29,7 @@ protected:
     LogarithmicBinaryVectorProofTest()
         : pp(binary_vector::setup(NID_X9_62_prime256v1, 8)),
           witness{{}, {}, ZnElement(pp.ring_ctx, BigInt(uint64_t{17}))} {
+        // Alternate (0, -1) and (1, 0). Both pairs have zero product and a_i - b_i = 1.
         for (std::size_t i = 0; i < pp.vector_length; ++i) {
             witness.a.emplace_back(pp.ring_ctx, BigInt(uint64_t{i % 2}));
             witness.b.push_back(witness.a.back() - pp.ring_ctx->get_one());
@@ -92,6 +93,8 @@ TEST_F(LogarithmicBinaryVectorProofTest, SetupReusesParentContextsAndBases) {
 TEST_F(LogarithmicBinaryVectorProofTest, AcceptsValidProofAndLogarithmicSize) {
     const binary_vector::Proof proof = binary_vector::prove(pp, statement, witness);
     EXPECT_TRUE(binary_vector::verify(pp, statement, proof));
+    // Only the two lists of folding commitments grow with the vector length.
+    // The outer proof contributes A, T1, T2 and three scalars.
     EXPECT_EQ(proof.inner_product.left.size(), pp.rounds);
     EXPECT_EQ(proof.inner_product.right.size(), pp.rounds);
     std::stringstream stream;
@@ -126,7 +129,7 @@ TEST_F(LogarithmicBinaryVectorProofTest, AcceptsAllZeroAndAllOneVectorsWithBound
 }
 
 TEST_F(LogarithmicBinaryVectorProofTest, RejectsNonBinaryVectorDespiteCorrectOpeningAndComplement) {
-    // Keep b = a - 1 and recompute P. 
+    // Keep b = a - 1 and recompute P.
     // This leaves a_i*b_i = 0 as the only unsatisfied constraint.
     for (const BigInt& value : {BigInt(uint64_t{2}), pp.ring_ctx->modulus - kBigIntOne}) {
         binary_vector::Witness wrong = witness;
@@ -208,6 +211,9 @@ TEST_F(LogarithmicBinaryVectorProofTest, RejectsTamperedOuterPointsAndScalars) {
 
 TEST_F(LogarithmicBinaryVectorProofTest, RejectsTamperedInnerProductProof) {
     const binary_vector::Proof valid = binary_vector::prove(pp, statement, witness);
+
+    // Keep the outer polynomial commitments fixed and vary one member of each L/R pair.
+    // Each pair enters the next folding challenge.
     for (std::size_t round = 0; round < pp.rounds; ++round) {
         for (std::vector<ECPoint> inner_product::Proof::* const member :
              {&inner_product::Proof::left,
@@ -292,6 +298,10 @@ TEST_F(LogarithmicBinaryVectorProofTest, DeserializationRejectsUnexpectedInnerPr
     stream << binary_vector::prove(pp, statement, witness);
     std::string encoded = stream.str();
     const std::uint64_t count = std::numeric_limits<std::uint64_t>::max();
+
+    // The count following A, T1, T2 and the three scalar responses
+    // belongs to the inner-product proof.
+    // Its expected value is log_2(n).
     const std::size_t offset = 3 * pp.group_ctx->get_point_byte_len() +
                                3 * pp.ring_ctx->element_byte_len;
     encoded.replace(offset, sizeof(count), reinterpret_cast<const char*>(&count), sizeof(count));
@@ -325,6 +335,8 @@ TEST_F(LogarithmicBinaryVectorProofTest, DeserializationRejectsNonCanonicalScala
 }
 
 TEST(LogarithmicBinaryVectorProofStandaloneTest, HandlesSmallAndSingleElementVectors) {
+    // For a single bit there are no L/R pairs.
+    // The two final inner-product scalars already open the original one-coordinate vectors.
     for (const std::size_t length : {1U, 2U, 4U, 16U}) {
         const binary_vector::PublicParameters pp = binary_vector::setup(NID_X9_62_prime256v1,
             length);

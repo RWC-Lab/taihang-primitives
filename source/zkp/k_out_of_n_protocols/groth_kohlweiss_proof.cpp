@@ -73,6 +73,9 @@ ZnElement derive_challenge(const PublicParameters& pp,
     for (const ECPoint& point : statement.commitments) {
         transcript << point;
     }
+
+    // Append B and the first messages of the bit proof, followed by D_0,...,D_{m-1}
+    // in increasing order of degree.
     transcript << proof.index_commitment << proof.linear_binary.a
                << proof.linear_binary.c << proof.linear_binary.d;
     for (const ECPoint& point : proof.correction_commitments) {
@@ -93,6 +96,9 @@ std::size_t selector_count(std::size_t bits) {
 
 namespace detail {
 
+// For f_b(X) = alpha_b + l_b*X, choose f_b or X - f_b according to bit b of j.
+// Store [X^d]p_j(X) at (d, j) for d < m. The leading term selects l and is left out
+// of the correction commitments.
 std::vector<Scalars> selector_coefficients(std::span<const ZnElement> bits,
                                           std::span<const ZnElement> masks) {
     const auto m = bits.size();
@@ -104,14 +110,14 @@ std::vector<Scalars> selector_coefficients(std::span<const ZnElement> bits,
     std::vector<Scalars> coefficients(m, Scalars(n, ring.get_zero()));
     coefficients[0][0] = ring.get_one();
 
-    // After b iterations, column j contains the product P(X) 
-    // for the b least significant bits of j. 
+    // After b iterations, column j contains the product P(X)
+    // for the b least significant bits of j.
     // For the next bit the two products are
     //
     //   P(X) * (X - f_b(X))     at j,
     //   P(X) * f_b(X)           at j + 2^b.
     //
-    // Update the coefficients in descending degree order 
+    // Update the coefficients in descending degree order
     // so both products use the original coefficients of P.
     for (std::size_t b = 0; b < m; ++b) {
         const auto width = std::size_t{1} << b;
@@ -135,7 +141,7 @@ Scalars selector_weights(std::span<const ZnElement> responses, const ZnElement& 
     weights[0] = x.ring_ctx->get_one();
     std::size_t width = 1;
 
-    // Evaluate the same products at x. 
+    // Evaluate the same products at x.
     // The verifier needs only f_b(x) and x - f_b(x) for each bit.
     for (const auto& response : responses) {
         const auto complement = x - response;
@@ -171,6 +177,8 @@ PublicParameters setup(int curve_id, std::size_t statement_count) {
     return pp;
 }
 
+// There is one bit response and one correction point per bit of the index, independently
+// of the position selected by the prover.
 Proof initialize_proof(const PublicParameters& pp) {
     if (!valid_parameters(pp)) {
         throw std::invalid_argument("invalid GK parameters");
@@ -224,6 +232,8 @@ Proof prove(const PublicParameters& pp,
         throw std::invalid_argument("invalid GK parameters, statement, or witness");
     }
 
+    // For an opening to zero, C_l = g*r has no h component.
+    // This is the coefficient of X^m that remains after the lower terms are removed.
     if (statement.commitments[witness.index] != pp.g * witness.randomness) {
         throw std::invalid_argument("selected GK commitment does not open to zero");
     }
@@ -252,7 +262,7 @@ Proof prove(const PublicParameters& pp,
         points.push_back(&point);
     }
 
-    // The d-th correction term commits to the coefficient of X^d 
+    // The d-th correction term commits to the coefficient of X^d
     // with fresh blinding factor rho_d.
     points.push_back(&pp.g);
     proof.correction_commitments.reserve(m);

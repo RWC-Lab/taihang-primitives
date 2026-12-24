@@ -7,8 +7,6 @@
 
 #include <openssl/obj_mac.h>
 
-#include <cstdint>
-#include <ios>
 #include <istream>
 #include <limits>
 #include <locale>
@@ -58,6 +56,8 @@ ZnElement derive_challenge(const PublicParameters& pp,
                            const ECPoint& c,
                            const ECPoint& d,
                            std::string_view context) {
+    // In a composed proof the parent supplies x after appending its own first-round messages.
+    // Only the standalone proof derives x here.
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << "taihang/linear-binary-vector/v1/" << pp.curve_id << '/'
@@ -121,6 +121,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     return pp;
 }
 
+// There is one f_i per bit.
+// The two scalar responses for the blinding factors are shared by all coordinates.
 Proof initialize_proof(const PublicParameters& pp) {
     return {ECPoint(pp.group_ctx), ECPoint(pp.group_ctx), ECPoint(pp.group_ctx),
             std::vector<ZnElement>(pp.vector_length, ZnElement(pp.ring_ctx)),
@@ -134,8 +136,7 @@ bool Proof::operator==(const Proof& other) const {
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
     os << proof.a << proof.c << proof.d;
-    const std::uint64_t count = static_cast<std::uint64_t>(proof.f.size());
-    os.write(reinterpret_cast<const char*>(&count), sizeof(count));
+    multi_exponentiation::detail::write_count(os, proof.f.size());
     for (const ZnElement& scalar : proof.f) {
         os << scalar;
     }
@@ -144,13 +145,8 @@ std::ostream& operator<<(std::ostream& os, const Proof& proof) {
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
     is >> proof.a >> proof.c >> proof.d;
-    std::uint64_t count = 0;
-    if (!is.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-        return is;
-    }
     // The public vector length determines the number of scalar responses.
-    if (count != proof.f.size()) {
-        is.setstate(std::ios::failbit);
+    if (!multi_exponentiation::detail::read_count(is, proof.f.size())) {
         return is;
     }
     for (ZnElement& scalar : proof.f) {
@@ -166,8 +162,8 @@ Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
             std::string_view context) {
-    // In the standalone proof the challenge follows A, C, and D. 
-    // The Groth-Kohlweiss and homogeneous k-out-of-n proofs 
+    // In the standalone proof the challenge follows A, C, and D.
+    // The Groth-Kohlweiss and homogeneous k-out-of-n proofs
     // also include their polynomial commitments before deriving x.
     detail::ProverState state = detail::commit(pp, witness);
     const ZnElement x = derive_challenge(
@@ -188,6 +184,8 @@ bool verify(const PublicParameters& pp,
 
 namespace detail {
 
+// The index proofs also use alpha_i as the constant term of the selector polynomial factor f_i.
+// Retain the masks until the parent supplies x.
 ProverState commit(const PublicParameters& pp, const Witness& witness) {
     require(valid_dimensions(pp), "linear-binary-vector parameter dimensions mismatch");
     require(witness.a.size() == pp.vector_length,
@@ -246,6 +244,8 @@ Proof respond(const PublicParameters& pp,
     return proof;
 }
 
+// Use the caller's x in both equations.
+// In the index proofs the same f_i are then used to evaluate all selector polynomials.
 bool verify_with_challenge(const PublicParameters& pp,
                            const Statement& statement,
                            const Proof& proof,
@@ -263,7 +263,7 @@ bool verify_with_challenge(const PublicParameters& pp,
         return false;
     }
 
-    // The i-th exponent in x*C + D must equal f_i*(x - f_i). 
+    // The i-th exponent in x*C + D must equal f_i*(x - f_i).
     // The quadratic coefficient vanishes exactly when a_i is a bit.
     ScalarVector products(pp.vector_length, pp.ring_ctx->get_zero());
     for (std::size_t i = 0; i < pp.vector_length; ++i) {

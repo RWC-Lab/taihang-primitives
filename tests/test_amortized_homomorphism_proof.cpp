@@ -22,6 +22,10 @@ namespace multi_exp_eq = taihang::zkp::nizk::multi_exponentiation_equality;
 amortized::Witness make_witness(const amortized::PublicParameters& pp) {
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
+
+    // Select the first k evaluation points.
+    // Build q with roots k+1,...,n and constant term one,
+    // keeping all coefficients for direct evaluation.
     std::vector<ZnElement> polynomial{one};
     for (std::size_t j = pp.threshold + 1; j <= pp.statement_count; ++j) {
         const ZnElement root(pp.ring_ctx, BigInt(uint64_t{j}));
@@ -39,6 +43,9 @@ amortized::Witness make_witness(const amortized::PublicParameters& pp) {
         ZnElement(pp.ring_ctx, BigInt(uint64_t{19}))
     };
     const std::size_t degree = pp.statement_count - pp.threshold;
+
+    // Omit q_0 from y.
+    // The next n slots contain b_j = q(j)*secret_j for j <= k and zero at the roots of q.
     for (std::size_t i = 0; i < degree; ++i) {
         witness.y[i] = polynomial[i + 1];
     }
@@ -122,8 +129,9 @@ TEST_F(AmortizedHomomorphismProofTest, SetupReusesParentContextsAndPaddedBases) 
 }
 
 TEST_F(AmortizedHomomorphismProofTest, WitnessSatisfiesEachUnbatchedRelation) {
-    // Evaluate q independently by Horner's rule. 
-    // The constant coefficient is one and the next n-k coefficients occupy the first n-k entries of y.
+    // Evaluate q independently by Horner's rule.
+    // The constant coefficient is one
+    // and the next n-k coefficients occupy the first n-k entries of y.
     const std::size_t degree = pp.statement_count - pp.threshold;
     for (std::size_t j = 1; j <= pp.statement_count; ++j) {
         const ZnElement index(pp.ring_ctx, BigInt(uint64_t{j}));
@@ -184,6 +192,9 @@ TEST_F(AmortizedHomomorphismProofTest, RejectsIncorrectCommitmentOpening) {
 }
 
 TEST_F(AmortizedHomomorphismProofTest, RejectsCorrectOpeningWithWrongPolynomial) {
+    // Recompute P after changing q_1.
+    // The commitment still opens correctly
+    // but the same b_j no longer satisfy the public equations.
     amortized::Witness wrong = witness;
     wrong.y[0] += pp.ring_ctx->get_one();
     amortized::Statement changed = statement;
@@ -193,6 +204,7 @@ TEST_F(AmortizedHomomorphismProofTest, RejectsCorrectOpeningWithWrongPolynomial)
 }
 
 TEST_F(AmortizedHomomorphismProofTest, RejectsCorrectOpeningWithWrongHomomorphismValue) {
+    // Leave q fixed and change b_1, the first entry after the n-k coefficients.
     amortized::Witness wrong = witness;
     wrong.y[pp.statement_count - pp.threshold] += pp.ring_ctx->get_one();
     amortized::Statement changed = statement;
@@ -227,6 +239,8 @@ TEST_F(AmortizedHomomorphismProofTest, BindsContextCommitmentAndStatementOrder) 
 
 TEST_F(AmortizedHomomorphismProofTest, BindsThresholdAndCommitmentBases) {
     const amortized::Proof proof = amortized::prove(pp, statement, witness);
+    // The padded length stays at 2*n when k changes.
+    // The degree n-k and the split between polynomial and image coordinates still change.
     amortized::PublicParameters changed = pp;
     changed.threshold = 1;
     EXPECT_FALSE(amortized::verify(changed, statement, proof));
@@ -336,6 +350,9 @@ TEST_F(AmortizedHomomorphismProofTest, DeserializationRejectsUnexpectedEmbeddedC
     stream << amortized::prove(pp, statement, witness);
     std::string encoded = stream.str();
     const std::uint64_t count = std::numeric_limits<std::uint64_t>::max();
+
+    // The equality proof begins immediately
+    // after the two masking commitments and their scalar blinding response.
     const std::size_t offset = 2 * pp.group_ctx->get_point_byte_len() +
                                pp.ring_ctx->element_byte_len;
     encoded.replace(offset, sizeof(count), reinterpret_cast<const char*>(&count),

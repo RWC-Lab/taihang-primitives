@@ -2,15 +2,17 @@
  * @file      homogeneous_koon_range_proof.hpp
  * @brief     Homogeneous k-out-of-n range proof.
  *
- * Figure 5 proves knowledge of openings of k distinct commitments 
- * and establishes that each selected value lies in the prescribed interval. 
- * The correction terms from the homogeneous k-out-of-n proof 
+ * Figure 5 proves knowledge of openings of k distinct commitments
+ * and establishes that each selected value lies in the prescribed interval.
+ * The correction terms from the homogeneous k-out-of-n proof
  * give the verifier a commitment to
  *
  *   v_1 + z*v_2 + ... + z^(k-1)*v_k.
  *
- * The same challenge z weights the k values in the Bulletproof range argument. 
- * The prover uses the blinding factor of the aggregate commitment in the polynomial response.
+ * The same challenge z weights the k values in the range proof.
+ * Bulletproofs uses a bit decomposition of each value.
+ * Bulletproofs++ uses base-16 digits
+ * and one weighted norm linear argument for all the selected values.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_KOON_HOMOGENEOUS_KOON_RANGE_PROOF_HPP
@@ -24,6 +26,7 @@
 #include <vector>
 
 #include <taihang/zkp/k_out_of_n_protocols/homogeneous_koon_proof.hpp>
+#include <taihang/zkp/range_proofs/aggregate_bullet_proof_plus_plus.hpp>
 #include <taihang/zkp/range_proofs/aggregate_range_proof.hpp>
 
 namespace taihang::zkp::koon::homogeneous_range {
@@ -35,7 +38,7 @@ enum class Interval { Nonnegative, Positive };
 struct PublicParameters {
     homogeneous::PublicParameters subset;
     range_proofs::aggregate_range::PublicParameters range;
-    Interval interval;
+    Interval interval = Interval::Nonnegative;
 };
 
 using Statement = homogeneous::Statement;
@@ -65,7 +68,7 @@ struct Proof {
 /**
  * @brief Set up the homogeneous k-out-of-n range proof.
  *
- * The statement count n >= 2 and the number of bits per value are powers of two. 
+ * The statement count n >= 2 and the number of bits per value are powers of two.
  * The threshold k satisfies 1 <= k <= n.
  */
 PublicParameters setup(int curve_id,
@@ -92,7 +95,8 @@ Proof initialize_proof(const PublicParameters& pp);
 /**
  * @brief Prove knowledge of k openings with values in the prescribed interval.
  *
- * The indices, values, and blinding factors have the same order as in the homogeneous k-out-of-n proof.
+ * The indices, values, and blinding factors appear in the same order
+ * as in the homogeneous k-out-of-n proof.
  */
 Proof prove(const PublicParameters& pp,
             const Statement& statement,
@@ -102,12 +106,73 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify the homogeneous k-out-of-n range proof.
  *
- * The verifier reconstructs the aggregate commitment from the public commitments 
+ * The verifier reconstructs the aggregate commitment from the public commitments
  * and the correction terms and includes it in the polynomial verification equation.
  */
 bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
+            std::string_view context = {});
+
+/**
+ * @brief Homogeneous k-out-of-n range proof with Bulletproofs++.
+ *
+ * The prover commits to the digits of all k values before the common challenge z of Figure 5.
+ * In a positive interval, the same commitment includes the digits of v_i - 1.
+ * Both value rows share one norm argument.
+ */
+struct BPPlusPlusParameters {
+    homogeneous::PublicParameters subset;
+    range_proofs::aggregate_bulletproof_plus_plus::PublicParameters range;
+    Interval interval = Interval::Nonnegative;
+};
+
+/** @brief Index proofs, correction terms, and a single aggregated range proof. */
+struct BPPlusPlusProof {
+    homogeneous::SelectionProof subset;
+    range_proofs::aggregate_bulletproof_plus_plus::Proof range;
+
+    bool operator==(const BPPlusPlusProof& other) const = default;
+    friend std::ostream& operator<<(std::ostream& os, const BPPlusPlusProof& proof);
+    /** @note Initialize the proof with the prescribed interval before deserialization. */
+    friend std::istream& operator>>(std::istream& is, BPPlusPlusProof& proof);
+};
+
+/**
+ * @brief Set up the homogeneous k-out-of-n range proof with Bulletproofs++.
+ *
+ * The statement count n >= 2 is a power of two and 1 <= k <= n.
+ * The curve is P-256 and the bit length is a multiple of four in [4, 64].
+ */
+BPPlusPlusParameters setup_bp_plus_plus(int curve_id,
+                                        std::size_t statement_count,
+                                        std::size_t threshold,
+                                        std::size_t range_bits,
+                                        Interval interval = Interval::Nonnegative);
+
+/** @brief Use the Pedersen bases and arithmetic contexts of a parent protocol. */
+BPPlusPlusParameters setup_bp_plus_plus(const std::shared_ptr<ECGroup>& group,
+                                        const std::shared_ptr<Zn>& ring,
+                                        const ECPoint& g,
+                                        const ECPoint& h,
+                                        std::size_t statement_count,
+                                        std::size_t threshold,
+                                        std::size_t range_bits,
+                                        Interval interval = Interval::Nonnegative);
+
+/** @brief Initialize the index proofs, correction terms, and range proof for deserialization. */
+BPPlusPlusProof initialize_proof(const BPPlusPlusParameters& pp);
+
+/** @brief Prove the range of each selected opening, in witness order. */
+BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
+                      const Statement& statement,
+                      const Witness& witness,
+                      std::string_view context = {});
+
+/** @brief Recover the weighted sum from the index polynomials and check both arguments. */
+bool verify(const BPPlusPlusParameters& pp,
+            const Statement& statement,
+            const BPPlusPlusProof& proof,
             std::string_view context = {});
 
 // Range proof rounds common to the k-out-of-n and 1-out-of-n protocols.
@@ -119,12 +184,15 @@ using ScalarVector = std::vector<ZnElement>;
 /**
  * @brief Fiat-Shamir challenges for Figure 5.
  *
- * In the positive interval the two proofs use independent masks and polynomial challenges. 
+ * In the positive interval the two proofs use independent masks and polynomial challenges.
  * Both use the first proof's powers of z to aggregate the selected values.
  */
 struct Challenges {
+    /// Geometric weights for the bit constraints.
     ZnElement y;
+    /// Shift in the vector polynomials. The aggregate commitment has coefficient z^2.
     ZnElement z;
+    /// Evaluation point x_2 of the range polynomial. The index polynomials use x_1.
     ZnElement x;
 };
 
@@ -173,7 +241,9 @@ void final_round(const range::PublicParameters& pp,
                  Rounds& rounds,
                  std::ostringstream& transcript);
 /**
- * @brief Complete the range proofs with the common blinding factor and separate inner-product transcripts.
+ * @brief Complete both range proofs with the same blinding factor.
+ *
+ * Each inner-product argument has its own transcript.
  */
 void respond(const range::PublicParameters& pp,
              Polynomials&& polynomials,

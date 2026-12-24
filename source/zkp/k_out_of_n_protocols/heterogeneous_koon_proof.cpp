@@ -7,8 +7,6 @@
 
 #include <openssl/obj_mac.h>
 
-#include <cstdint>
-#include <ios>
 #include <istream>
 #include <limits>
 #include <locale>
@@ -55,8 +53,8 @@ bool parameter_dimensions(const PublicParameters& pp) {
 representation::PublicParameters consistency_parameters(const PublicParameters& pp) {
     std::vector<ECPoint> bases;
 
-    // The first n generators cancel in P - S when both commitments contain the same s. 
-    // The proof of representation therefore omits these generators. 
+    // The first n generators cancel in P - S when both commitments contain the same s.
+    // The proof of representation therefore omits these generators.
     // For a scalar homomorphism the preimages also use H.
     if (pp.opening_length == 1 && pp.output_length == 1) {
         bases = pp.selection.vector_h;
@@ -99,7 +97,7 @@ std::vector<std::vector<ECPoint>> relation_bases(
         power *= rho;
     }
 
-    // The scalar case uses s_j*Y_j - F_j(y_j). 
+    // The scalar case uses s_j*Y_j - F_j(y_j).
     // Negating the equation preserves its zero right-hand side.
     if (pp.opening_length == 1 && pp.output_length == 1) {
         for (ECPoint& base : rows.front()) {
@@ -123,8 +121,8 @@ PublicParameters setup(int curve_id,
             output_length < std::numeric_limits<std::size_t>::max() / opening_length,
             "heterogeneous invalid map dimensions");
 
-    // The first n entries of y contain s. 
-    // Each of the following n blocks contains the d input coordinates of one homomorphism. 
+    // The first n entries of y contain s.
+    // Each of the following n blocks contains the d input coordinates of one homomorphism.
     // Zero padding extends y to a power-of-two length.
     const std::size_t raw = statement_count * (opening_length + 1);
     std::size_t padded = 1;
@@ -141,7 +139,7 @@ PublicParameters setup(int curve_id,
     pp.selection = binary::setup(curve_id, statement_count);
     const binary::PublicParameters& bp = pp.selection;
 
-    // The first n bases of P and S are the same. 
+    // The first n bases of P and S are the same.
     // In the scalar case H also serves as the basis for the preimages.
     std::vector<ECPoint> bases = std::vector<ECPoint>(padded, bp.group_ctx->get_infinity());
     for (std::size_t j = 0; j < statement_count; ++j) {
@@ -160,6 +158,8 @@ PublicParameters setup(int curve_id,
     return pp;
 }
 
+// Allocate one evaluation per output coordinate.
+// The range proof appends one more evaluation for the aggregate commitment.
 Proof initialize_proof(const PublicParameters& pp) {
     const auto& cp = pp.commitment;
     const ECPoint point(cp.group_ctx);
@@ -170,14 +170,12 @@ Proof initialize_proof(const PublicParameters& pp) {
 
 bool Proof::operator==(const Proof& other) const {
     return p == other.p && s == other.s && selection == other.selection && a_x == other.a_x &&
-        f == other.f &&
-           consistency == other.consistency && evaluations == other.evaluations;
+           f == other.f && consistency == other.consistency && evaluations == other.evaluations;
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
     os << proof.p << proof.s << proof.a_x << proof.f << proof.selection << proof.consistency;
-    const std::uint64_t count = proof.evaluations.size();
-    os.write(reinterpret_cast<const char*>(&count), sizeof(count));
+    representation::detail::write_count(os, proof.evaluations.size());
     for (const evaluation::Proof& evaluation : proof.evaluations) {
         os << evaluation;
     }
@@ -192,12 +190,8 @@ std::istream& operator>>(std::istream& is, Proof& proof) {
     if (is) {
         is >> proof.consistency;
     }
-    std::uint64_t count = 0;
-    if (!is.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-        return is;
-    }
-    if (count != proof.evaluations.size()) {
-        is.setstate(std::ios::failbit);
+    // The number of equations is fixed when the caller initializes the proof.
+    if (!representation::detail::read_count(is, proof.evaluations.size())) {
         return is;
     }
     for (evaluation::Proof& evaluation : proof.evaluations) {
@@ -245,6 +239,8 @@ bool valid_statement(const PublicParameters& pp, const Statement& statement) {
     return true;
 }
 
+// Prepare P and S separately from the responses.
+// In the range proof these points must already be fixed when deriving the aggregate weights.
 ProverState prepare(const PublicParameters& pp, const Witness& witness) {
     require(valid_parameters(pp), "heterogeneous parameter dimensions mismatch");
     require(witness.indices.size() == pp.threshold &&
@@ -254,7 +250,7 @@ ProverState prepare(const PublicParameters& pp, const Witness& witness) {
     const ZnElement zero = cp.ring_ctx->get_zero();
     const ZnElement one = cp.ring_ctx->get_one();
 
-    // Set y_j = x_j at the k indices in the witness. 
+    // Set y_j = x_j at the k indices in the witness.
     // Elsewhere s_j = 0 and F_j(0) is the identity.
     ProverState state{ScalarVector(cp.vector_length, zero), ScalarVector(pp.statement_count, zero),
         ScalarVector(pp.statement_count, -one), cp.ring_ctx->gen_random(),
@@ -276,8 +272,8 @@ ProverState prepare(const PublicParameters& pp, const Witness& witness) {
         }
     }
 
-    // Figure 6 uses independent blinding factors for P and S. 
-    // The proof that s contains exactly k ones uses S. 
+    // Figure 6 uses independent blinding factors for P and S.
+    // The proof that s contains exactly k ones uses S.
     // The homomorphism equations use P.
     state.p = commit_vector(cp.vector_g, cp.u, state.y, state.r_p);
     state.s = commit_vectors(pp.selection.vector_g,
@@ -289,6 +285,8 @@ ProverState prepare(const PublicParameters& pp, const Witness& witness) {
     return state;
 }
 
+// Serialize each map together with its image in statement order.
+// This order also determines the powers of rho in the homomorphism equations.
 std::string binding_context(const PublicParameters& pp,
                             const Statement& statement,
                             const ECPoint& p,
@@ -317,10 +315,11 @@ Proof prove_prepared(const PublicParameters& pp,
                      const std::vector<ECPoint>* bridge_bases,
                      const ECPoint* bridge_target) {
     require(valid_statement(pp, statement), "heterogeneous statement dimensions mismatch");
+    // The additional equation consists of a linear map on y and its public image V.
     require((bridge_bases == nullptr) == (bridge_target == nullptr),
             "heterogeneous bridge mismatch");
 
-    // Include all public homomorphisms and images 
+    // Include all public homomorphisms and images
     // together with P and S in the common Fiat-Shamir input.
     const std::string parent = binding_context(pp, statement, state.p, state.s, context);
     Proof proof;
@@ -331,8 +330,8 @@ Proof prove_prepared(const PublicParameters& pp,
     const representation::PublicParameters projection = consistency_parameters(pp);
     ScalarVector difference;
 
-    // In P - S the coefficients on H are 1 - s. 
-    // When the preimages use this same basis, the coefficient at j is y_j + 1 - s_j. 
+    // In P - S the coefficients on H are 1 - s.
+    // When the preimages use this same basis, the coefficient at j is y_j + 1 - s_j.
     // The blinding factor in either case is r_p - r_s.
     if (pp.opening_length == 1 && pp.output_length == 1) {
         difference.resize(pp.statement_count, pp.commitment.ring_ctx->get_zero());
@@ -347,7 +346,7 @@ Proof prove_prepared(const PublicParameters& pp,
         }
     }
 
-    // Let d denote the representation of P - S after removing its blinding factor. 
+    // Let d denote the representation of P - S after removing its blinding factor.
     // For f = beta + e*(r_p - r_s), the compressed sigma protocol proves
     //
     //   A_x + e*(P - S) - u*f = <projection.g, alpha + e*d>.
@@ -370,7 +369,7 @@ Proof prove_prepared(const PublicParameters& pp,
                       {e, -e, pp.commitment.ring_ctx->get_one(), -proof.f})},
         {std::move(response)}, transcript.str());
 
-    // Each output coordinate gives one equation with image zero. 
+    // Each output coordinate gives one equation with image zero.
     // The range proof adds a homomorphism whose image is the aggregate commitment.
     std::vector<std::vector<ECPoint>> rows = relation_bases(pp, statement, parent);
     if (bridge_bases) {
@@ -402,7 +401,7 @@ bool verify_extended(const PublicParameters& pp,
         return false;
     }
 
-    // The bit proof establishes the weight of s in S. 
+    // The bit proof establishes the weight of s in S.
     // The representation of P - S establishes that P contains the same s.
     const representation::PublicParameters projection = consistency_parameters(pp);
     std::ostringstream transcript;
@@ -418,17 +417,22 @@ bool verify_extended(const PublicParameters& pp,
         return false;
     }
 
-    // Reconstruct the aggregate homomorphism for each output coordinate in the order used by the prover. 
+    // Reconstruct the aggregate homomorphism for each output coordinate
+    // in the order used by the prover.
     // Each proof refers to P.
     std::vector<std::vector<ECPoint>> rows = relation_bases(pp, statement, parent);
     if (bridge_bases) {
         rows.push_back(*bridge_bases);
     }
+
+    // Only the extra row has target V. The other rows already include the negative
+    // of the selected public image in the map itself.
     for (std::size_t q = 0; q < rows.size(); ++q) {
         const ECPoint target =
             q == pp.output_length ? *bridge_target : pp.commitment.group_ctx->get_infinity();
         if (!evaluation::verify(pp.commitment, {proof.p, target, rows[q]},
-                                proof.evaluations[q], parent + "/evaluation/" + std::to_string(q))) {
+                                proof.evaluations[q],
+                                parent + "/evaluation/" + std::to_string(q))) {
             return false;
         }
     }

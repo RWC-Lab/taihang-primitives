@@ -71,6 +71,8 @@ TEST_F(LinearBinaryVectorProofTest, SetupReusesParentContextsAndBases) {
 TEST_F(LinearBinaryVectorProofTest, AcceptsValidProofAndLinearSize) {
     const binary_vector::Proof proof = binary_vector::prove(pp, statement, witness);
     EXPECT_TRUE(binary_vector::verify(pp, statement, proof));
+    // The response contains one scalar per coordinate,
+    // in addition to the two blinding responses and the three fixed commitments.
     EXPECT_EQ(proof.f.size(), pp.vector_length);
     std::stringstream stream;
     stream << proof;
@@ -266,6 +268,9 @@ TEST_F(LinearBinaryVectorProofTest, DeserializationRejectsUnexpectedResponseCoun
     stream << binary_vector::prove(pp, statement, witness);
     std::string encoded = stream.str();
     const std::uint64_t count = std::numeric_limits<std::uint64_t>::max();
+
+    // The encoded response count follows A, C and D.
+    // It must agree with the vector length fixed at setup.
     const std::size_t offset = 3 * pp.group_ctx->get_point_byte_len();
     encoded.replace(offset, sizeof(count), reinterpret_cast<const char*>(&count), sizeof(count));
     std::istringstream input(encoded);
@@ -294,6 +299,8 @@ TEST_F(LinearBinaryVectorProofTest, DeserializationRejectsNonCanonicalScalars) {
 }
 
 TEST(LinearBinaryVectorProofStandaloneTest, HandlesSingleAndNonPowerOfTwoLengths) {
+    // Figure 2 evaluates each bit equation directly.
+    // No folding step requires the length to be a power of two.
     for (const std::size_t length : {1U, 2U, 3U, 5U, 7U}) {
         const binary_vector::PublicParameters pp = binary_vector::setup(NID_X9_62_prime256v1,
             length);

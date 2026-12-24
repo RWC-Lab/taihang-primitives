@@ -55,7 +55,8 @@ Bounded exponential decryption uses Taihang's configurable BSGS solver.
 | Sigma/Fiat-Shamir proofs | Discrete-log knowledge and discrete-log equality, vector commitments to bits, multi-exponentiation, and homomorphism evaluation |
 | Encryption statements | Twisted-ElGamal plaintext knowledge, multi-recipient plaintext equality, and ciphertext well-formedness |
 | Proofs of partial knowledge | Homogeneous and heterogeneous k-out-of-n proofs and their range proofs |
-| Range proofs | Inner-product argument, aggregated Bulletproof range proof, and range proofs for values committed as a weighted sum |
+| Range proofs | Aggregated Bulletproofs and Bulletproofs++, including range proofs for values committed as a weighted sum |
+| Arguments | Inner-product argument and weighted norm linear argument |
 | Composed range proofs | Twisted-ElGamal interval proofs from plaintext-knowledge or secret-key-knowledge witnesses |
 
 The k-out-of-n proofs follow *k-out-of-n Proofs and Applications to
@@ -64,6 +65,14 @@ knowledge of openings of k out of n commitments. The heterogeneous
 construction proves knowledge of preimages under k out of n public
 homomorphisms. For an aggregate commitment to a weighted sum, the range
 proof establishes that each value lies in the prescribed interval.
+
+Bulletproofs++ uses a reciprocal argument to check the base-16 digits of
+the committed values and a weighted norm linear argument to compress the
+proof. The P-256 implementation supports bit lengths from 4 to 64 in
+multiples of four. `bulletproof_plus_plus` takes one Pedersen commitment
+per value. `aggregate_bulletproof_plus_plus` takes a single commitment to
+a weighted sum. The homogeneous and heterogeneous k-out-of-n range proofs
+provide `setup()` for Bulletproofs and `setup_bp_plus_plus()` for Bulletproofs++.
 
 Proof APIs use explicit `PublicParameters`, `Statement`, `Witness`, and `Proof`
 types. Fiat-Shamir proofs use Taihang's default cryptographic hash and accept
@@ -159,9 +168,17 @@ executable directly from the build directory, for example:
 
 ```bash
 ./build-release/bench_bullet_proof
+./build-release/bench_bullet_proof_plus_plus 10 1 32 8 1 both
 ./build-release/bench_partial_knowledge 1 16 3
 ./build-release/bench_alsz_ote
 ```
+
+`bench_bullet_proof_plus_plus` accepts the iteration count, warm-up count,
+bit length, number of commitments, thread count, and protocol (`BP`, `BP++`,
+or `both`). The default `both` uses the same commitments for both proofs.
+For Bulletproofs the bit length and commitment count must be powers of two.
+Run each protocol in a separate process to compare peak resident memory.
+`bench_partial_knowledge` accepts the iteration count, n, and k.
 
 Benchmarks report implementation throughput or latency, not protocol security.
 Results are machine- and parameter-dependent and should be reproduced on the
@@ -216,6 +233,10 @@ The legacy `taihang_protocols` library target remains available.
   `NDEBUG`. Required runtime work must not be placed inside an assertion.
 - Stream deserialization of points, scalars, ciphertexts, and proofs requires
   context-dependent destination members to be initialized before reading.
+- The proofs of partial knowledge and their embedded arguments encode vector
+  lengths as eight-byte little-endian integers. The standalone inner-product
+  argument retains its native byte order. Both parties must use the same
+  `taihang::config::use_point_compression` setting for proofs and transcripts.
 - Network protocols expose separate sender/server and receiver/client roles.
   Both peers must use identical public parameters and framing expectations.
 - Security parameters, set-size bounds, message ranges, and thread counts are

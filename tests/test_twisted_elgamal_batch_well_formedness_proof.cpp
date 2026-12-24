@@ -19,6 +19,8 @@ class TwistedElGamalBatchWellFormednessTest : public ::testing::Test {
 protected:
     TwistedElGamalBatchWellFormednessTest() : enc(encryption::setup(NID_X9_62_prime256v1, 8)),
         pp(protocol::setup(enc, 4)) {
+        // Use a different key for each of the four positions.
+        // The plaintext vector (-9, 0, 4, 5) includes the sender, one decoy and two receivers.
         for (std::size_t j = 0; j < 4; ++j) {
             const std::pair<encryption::PublicKey, encryption::SecretKey> key =
                 encryption::keygen(enc);
@@ -89,6 +91,8 @@ TEST_F(TwistedElGamalBatchWellFormednessTest, SerializationRoundTripAndTruncatio
 }
 
 TEST_F(TwistedElGamalBatchWellFormednessTest, ChecksEncryptionBasesAtSetup) {
+    // The same curve identifier can occur in two distinct group contexts.
+    // The batch must use the bases belonging to its encryption parameters.
     auto mixed = enc;
     const auto other = encryption::setup(enc.curve_id, enc.msg_len_bits);
     mixed.g = other.g;
@@ -113,6 +117,9 @@ TEST_F(TwistedElGamalBatchWellFormednessTest, RejectsMalformedDimensions) {
 
 TEST_F(TwistedElGamalBatchWellFormednessTest, BindsKeysAndBothComponents) {
     const auto proof = protocol::prove(pp, statement, witness);
+
+    // Adding h changes the second component by one coin.
+    // Then restore the ciphertexts and change only the correspondence between positions and keys.
     statement.transfers.front().c2 = statement.transfers.front().c2 + enc.h;
     EXPECT_FALSE(protocol::verify(pp, statement, proof));
     statement.transfers = transfers;

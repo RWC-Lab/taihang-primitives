@@ -2,14 +2,14 @@
  * @file      twisted_elgamal_batch_well_formedness_proof.hpp
  * @brief     NIZK proof of well-formedness for twisted-ElGamal ciphertexts.
  *
- * For each public key pk_j and ciphertext (C1_j, C2_j), 
+ * For each public key pk_j and ciphertext (C1_j, C2_j),
  * the prover demonstrates knowledge of a plaintext v_j and randomness r_j satisfying
  *
  *   C1_j = pk_j * r_j,
  *   C2_j = g * r_j + h * v_j.
  *
- * This is the heterogeneous n-out-of-n statement 
- * for L_well-formed in Section 6.2. 
+ * This is the heterogeneous n-out-of-n statement
+ * for L_well-formed in Section 6.2.
  * Conservation of value is proved separately.
  *****************************************************************************/
 
@@ -62,7 +62,7 @@ PublicParameters setup(const pke::twisted_elgamal::PublicParameters& encryption,
 /**
  * @brief Prove knowledge of the plaintext and randomness of each ciphertext.
  *
- * The j-th witness satisfies both ciphertext equations under the j-th public key. 
+ * The j-th witness satisfies both ciphertext equations under the j-th public key.
  * The plaintexts are elements of the scalar field.
  *
  * @param context Optional associated data that must also be supplied to verify().

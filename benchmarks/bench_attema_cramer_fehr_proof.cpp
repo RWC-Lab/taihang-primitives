@@ -2,7 +2,7 @@
  * @file      bench_attema_cramer_fehr_proof.cpp
  * @brief     Benchmark suite for Attema-Cramer-Fehr k-out-of-n proofs.
  *
- * Public-parameter setup and statement generation are outside the timed region. 
+ * Public-parameter setup and statement generation are outside the timed region.
  * Each thread count uses the same n discrete-log statements and the same k witnesses.
  *****************************************************************************/
 
@@ -74,6 +74,9 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     const std::size_t k = pp.threshold;
     protocol::Witness witness;
     protocol::Statement statement;
+
+    // Use the same labels for the n public points in both benchmarks.
+    // Only the k selected points are replaced by multiples of g.
     for (std::size_t j = 0; j < n; ++j) {
         statement.points.push_back(hash_to_curve_standard(
             "taihang/koon-benchmark/point/" + std::to_string(j),
@@ -91,7 +94,7 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     return {std::move(witness), std::move(statement)};
 }
 
-// Verify each generated proof outside the timed region. 
+// Verify each generated proof outside the timed region.
 // The verification benchmark uses the last proof on the same public statement.
 Result measure(const protocol::PublicParameters& pp,
                const Workload& inputs,
@@ -161,6 +164,8 @@ int main(int argc, char** argv) {
                   << std::fixed << std::setprecision(3);
         for (const auto n : kStatementCounts) {
             for (const auto k : kThresholds) {
+                // Keep the parameters and statement fixed for all thread counts.
+                // Report the one-thread time divided by the time at the current thread count.
                 set_threads(1);
                 const auto pp = protocol::setup(kCurveId, n, k);
                 const auto inputs = make_workload(pp);

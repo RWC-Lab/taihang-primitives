@@ -6,11 +6,11 @@
  *
  *   V = g*r + h*sum_j w_j*v_j,
  *
- * the prover demonstrates knowledge of an opening with every v_j in [0, 2^range_bits). 
+ * the prover demonstrates knowledge of an opening with every v_j in [0, 2^range_bits).
  * The proof uses the bit decomposition and inner-product argument of Figure 3.
  *
- * A weighted sum need not determine the individual values. 
- * When the values also occur in another statement, 
+ * A weighted sum need not determine the individual values.
+ * When the values also occur in another statement,
  * the parent protocol must establish that the same values occur in both relations.
  *****************************************************************************/
 
@@ -31,12 +31,12 @@ namespace taihang::zkp::range_proofs::aggregate_range {
 
 /** @brief Generator bases and arithmetic contexts for the aggregate range proof. */
 struct PublicParameters {
-    int curve_id;
+    int curve_id = 0;
     /// Bits per value, number of values, and padded inner-product length.
-    std::size_t range_bits;
-    std::size_t value_count;
-    std::size_t vector_length;
-    std::size_t rounds;
+    std::size_t range_bits = 0;
+    std::size_t value_count = 0;
+    std::size_t vector_length = 0;
+    std::size_t rounds = 0;
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
     ECPoint g; ///< Blinding base of V.
@@ -75,7 +75,7 @@ struct Proof {
     bool operator!=(const Proof& other) const { return !(*this == other); }
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note The caller must initialize the point and scalar contexts 
+     * @note The caller must initialize the point and scalar contexts
      * and the inner-product proof before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -84,7 +84,7 @@ struct Proof {
 /**
  * @brief Range proof with the aggregate commitment computed after A and S.
  *
- * Here the Fiat-Shamir challenge z determines the weights. 
+ * Here the Fiat-Shamir challenge z determines the weights.
  * The prover includes V in the proof and the verifier reconstructs the same weights from A and S.
  */
 struct DelayedProof : Proof {
@@ -141,11 +141,12 @@ bool verify(const PublicParameters& pp,
 /**
  * @brief Commit to the bit vectors before deriving the aggregate commitment.
  *
- * For zero-based j, the challenge z gives w_j = z^(j+2). 
- * The prover computes V from the values and their individual blinding factors. 
+ * For zero-based j, the challenge z gives w_j = z^(j+2).
+ * The prover computes V from the values and their individual blinding factors.
  * In the heterogeneous k-out-of-n range proof, unselected indices contribute zero to both sums.
  *
- * @note The parent protocol proves that the aggregate opens to the same values as its own commitment.
+ * @note The parent protocol proves that the aggregate and its own
+ * commitment open to the same values.
  */
 DelayedProof prove_delayed(const PublicParameters& pp,
                            const std::vector<ZnElement>& values,
@@ -155,7 +156,8 @@ DelayedProof prove_delayed(const PublicParameters& pp,
 /**
  * @brief Verify the range proof for the aggregate included in @p proof.
  *
- * The parent verifier checks the homomorphism equation relating this aggregate to the parent statement.
+ * The parent verifier checks the homomorphism equation relating the
+ * aggregate to the parent statement.
  */
 bool verify_delayed(const PublicParameters& pp,
                     const DelayedProof& proof,
@@ -177,10 +179,21 @@ namespace detail {
 
 using ScalarVector = std::vector<ZnElement>;
 
+/** @brief Write the round count, both point vectors and the two final scalars. */
+std::ostream& write_inner_product(std::ostream& os, const inner_product::Proof& proof);
+
+/** @brief Read an embedded inner-product proof with a little-endian round count. */
+std::istream& read_inner_product(std::istream& is, inner_product::Proof& proof);
+
+/** @brief Check the embedded proof before the parent derives its challenges. */
+bool valid_proof(const PublicParameters& pp, const Proof& proof);
+
 /** @brief Private bit vectors, masks, and blinding factors of A and S. */
 struct ProverState {
+    /// Concatenated bit decompositions and their componentwise difference from 1.
     ScalarVector a_left;
     ScalarVector a_right;
+    /// Coefficients of X in the masked bit vectors before weighting by powers of y.
     ScalarVector s_left;
     ScalarVector s_right;
     ZnElement alpha;
@@ -195,8 +208,10 @@ struct Polynomial {
     ScalarVector l1;
     ScalarVector r0;
     ScalarVector r1;
+    /// Blinding factors of A and S, used to compute mu.
     ZnElement alpha;
     ZnElement rho;
+    /// Blinding factors of T1 and T2, used to compute taux.
     ZnElement tau1;
     ZnElement tau2;
 };
@@ -234,7 +249,7 @@ void respond(const PublicParameters& pp,
 /**
  * @brief Verify the polynomial and inner-product equations with one MSM.
  *
- * The parent supplies the points and scalars defining V, 
+ * The parent supplies the points and scalars defining V,
  * so the verifier can include them directly in the final group equation.
  */
 bool verify_embedded(const PublicParameters& pp,
@@ -254,8 +269,8 @@ bool verify_embedded(const PublicParameters& pp,
  *
  *   P = <G, a> + <H', b> + u' * <a, b>,
  *
- * where H'_i = H_i * h_factors[i] and u' = u * u_factor. 
- * The standalone inner-product argument includes P in its Fiat-Shamir input. 
+ * where H'_i = H_i * h_factors[i] and u' = u * u_factor.
+ * The standalone inner-product argument includes P in its Fiat-Shamir input.
  * An embedded proof binds the components of P in the parent transcript.
  */
 inner_product::Proof prove_scaled_inner_product(const inner_product::PublicParameters& pp,

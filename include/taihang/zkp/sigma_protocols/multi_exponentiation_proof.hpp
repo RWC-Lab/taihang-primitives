@@ -6,12 +6,12 @@
  *
  *   G = sum_i g_i * a_i
  *
- * to a single scalar multiplication. 
- * Each round contributes two group elements L and R to the proof 
- * and halves the length of the generator and witness vectors. 
+ * to a single scalar multiplication.
+ * Each round contributes two group elements L and R to the proof
+ * and halves the length of the generator and witness vectors.
  * The prover sends the remaining scalar after the last round.
  *
- * This argument alone does not provide zero knowledge. 
+ * This argument alone does not provide zero knowledge.
  * In a compressed sigma protocol the vector a is the prover's masked response.
  *****************************************************************************/
 
@@ -19,8 +19,10 @@
 #define TAIHANG_PROTOCOLS_ZKP_SIGMA_MULTI_EXPONENTIATION_PROOF_HPP
 
 #include <cstddef>
+#include <initializer_list>
 #include <iosfwd>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +35,7 @@ namespace taihang::zkp::nizk::multi_exponentiation {
 /**
  * @brief Generator basis and arithmetic contexts for the multi-exponentiation relation.
  *
- * The generator vector has power-of-two length. 
+ * The generator vector has power-of-two length.
  * A parent protocol can supply its own generators and arithmetic contexts.
  */
 struct PublicParameters {
@@ -86,7 +88,7 @@ struct Proof {
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note The caller must initialize the scalar and point contexts 
+     * @note The caller must initialize the scalar and point contexts
      * and size both vectors to PublicParameters::rounds before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -101,7 +103,7 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 /**
  * @brief Set up the argument with the generator basis of a parent protocol.
  *
- * The generators must belong to @p group_ctx and their number must be a power of two. 
+ * The generators must belong to @p group_ctx and their number must be a power of two.
  * The scalar ring has modulus equal to the group order.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -116,11 +118,11 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
  *   L = sum_i g_L,i * a_R,i,
  *   R = sum_i g_R,i * a_L,i.
  *
- * The Fiat-Shamir challenge x determines the new basis x*g_L + g_R and witness a_L + x*a_R. 
+ * The Fiat-Shamir challenge x determines the new basis x*g_L + g_R and witness a_L + x*a_R.
  * The corresponding public point is x*G + x^2*L + R.
  *
  * @param context Optional associated data included in each folding challenge.
- * @note At length one there is no challenge. 
+ * @note At length one there is no challenge.
  * The proof reveals the input scalar and is independent of @p context.
  */
 Proof prove(const PublicParameters& pp,
@@ -131,8 +133,8 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify the multi-exponentiation argument.
  *
- * The verifier reconstructs the folding challenges 
- * and checks the final group equation with one MSM. 
+ * The verifier reconstructs the folding challenges
+ * and checks the final group equation with one MSM.
  * At length one this reduces to G = g_0 * a_0.
  *
  * @param context Associated data used by the prover.
@@ -143,8 +145,39 @@ bool verify(const PublicParameters& pp,
             const Proof& proof,
             std::string_view context = {});
 
-// Vector commitments and scalar operations shared by the proofs of partial knowledge.
+// Operations shared by the proofs of partial knowledge.
 namespace detail {
+
+/** @brief Write a proof vector length as an eight-byte little-endian integer. */
+void write_count(std::ostream& os, std::size_t count);
+
+/** @brief Check the encoded count against the length fixed by the public parameters. */
+bool read_count(std::istream& is, std::size_t expected);
+
+/** @brief Write one count followed by the point vectors in the order given. */
+std::ostream& write_point_vectors(std::ostream& os,
+                                  std::initializer_list<std::span<const ECPoint>> vectors);
+
+/** @brief Read the point vectors into the caller's initialized group contexts. */
+std::istream& read_point_vectors(std::istream& is,
+                                 std::initializer_list<std::span<ECPoint>> vectors);
+
+/**
+ * @brief Check proof elements before appending them to a transcript or MSM.
+ *
+ * Points and scalars retain non-owning pointers to their arithmetic
+ * contexts. A proof received from another party must be deserialized
+ * with the verifier's group and scalar ring.
+ */
+struct ProofContext {
+    const ECGroup* group;
+    const Zn* ring;
+
+    bool point(const ECPoint& p) const;
+    bool scalar(const ZnElement& x) const;
+    bool points(const std::vector<ECPoint>& v) const;
+    bool scalars(const std::vector<ZnElement>& v) const;
+};
 
 /** @brief Check a dimension or index before using it to allocate or access a vector. */
 void require(bool condition, const char* message);

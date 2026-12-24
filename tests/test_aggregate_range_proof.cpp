@@ -18,6 +18,8 @@ namespace range = taihang::zkp::range_proofs::aggregate_range;
 
 class AggregateRangeProofTest : public ::testing::Test {
 protected:
+    // Three eight-bit values give 24 occupied coordinates and eight padding bits.
+    // The weights 1, 7, 49 apply only to the three values.
     AggregateRangeProofTest()
         : pp(range::setup(NID_X9_62_prime256v1, 8, 3)),
           witness{{ZnElement(pp.ring_ctx, BigInt(uint64_t{0})),
@@ -49,6 +51,26 @@ TEST_F(AggregateRangeProofTest, ChecksDimensionsBeforeAllocation) {
     auto short_witness = witness;
     short_witness.values.pop_back();
     EXPECT_THROW(range::prove(pp, statement, short_witness), std::invalid_argument);
+    auto invalid = pp;
+    invalid.rounds = maximum;
+    EXPECT_THROW(range::initialize_proof(invalid), std::invalid_argument);
+    EXPECT_THROW(range::initialize_delayed_proof(invalid), std::invalid_argument);
+    invalid = pp;
+    invalid.group_ctx.reset();
+    EXPECT_THROW(range::initialize_proof(invalid), std::invalid_argument);
+}
+
+TEST_F(AggregateRangeProofTest, ChecksTheGeneratorsAndDelayedCommitments) {
+    const auto other = range::setup(pp.curve_id, 8, 3);
+    const auto proof = range::prove(pp, statement, witness);
+    auto invalid = pp;
+    invalid.vector_h.back() = other.h;
+    EXPECT_THROW(range::prove(invalid, statement, witness), std::invalid_argument);
+    EXPECT_FALSE(range::verify(invalid, statement, proof));
+
+    auto delayed = range::initialize_delayed_proof(pp);
+    delayed.a = other.g;
+    EXPECT_THROW(range::delayed_weights(pp, delayed), std::invalid_argument);
 }
 
 TEST_F(AggregateRangeProofTest, AcceptsWeightedAggregateWithNonPowerOfTwoCount) {
@@ -114,6 +136,8 @@ TEST_F(AggregateRangeProofTest, BindsWeightsContextAndAggregate) {
     const range::Proof proof = range::prove(pp, statement, witness, "a");
     EXPECT_TRUE(range::verify(pp, statement, proof, "a"));
     EXPECT_FALSE(range::verify(pp, statement, proof, "b"));
+    // Keep V fixed while changing one public weight.
+    // The verifier also requires each weight to be nonzero.
     range::Statement changed = statement;
     changed.weights[1] += pp.ring_ctx->get_one();
     EXPECT_FALSE(range::verify(pp, changed, proof, "a"));
@@ -179,6 +203,8 @@ TEST_F(AggregateRangeProofTest, OrdinaryAndDelayedFormatsDifferByExactlyOnePoint
     std::ostringstream delayed_bytes;
     ordinary_bytes << ordinary;
     delayed_bytes << delayed;
+    // V is public in the first statement and transmitted with the second proof.
+    // Both encodings have the same number of inner-product rounds.
     EXPECT_EQ(delayed_bytes.str().size(), ordinary_bytes.str().size() +
         pp.g.to_bytes().size());
     EXPECT_TRUE(range::verify(pp, statement, ordinary));
@@ -214,6 +240,9 @@ TEST_F(ScaledInnerProductProofTest, AcceptsFactoredGeneratorsAndRejectsTampering
     points.insert(points.end(), pp.h.begin(), pp.h.end());
     points.push_back(pp.u);
     std::vector<ZnElement> scalars = witness.a;
+
+    // Multiply each b_i by its factor when constructing the expected point.
+    // The proof instead applies these factors to the generators H_i.
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         factors[i] = ZnElement(pp.ring_ctx, BigInt(uint64_t{i + 2}));
         scalars.push_back(witness.b[i] * factors[i]);
@@ -258,6 +287,18 @@ TEST(ScaledInnerProductProofStandaloneTest, FactoredSingleElementAndZeroFactors)
         EXPECT_TRUE(range::detail::verify_scaled_inner_product(
             pp, statement, proof, {factor}, factor));
     }
+}
+
+TEST_F(AggregateRangeProofTest, ChecksWeightsAndResponsesInThePrescribedRing) {
+    auto proof = range::prove(pp, statement, witness);
+    const auto other = range::setup(pp.curve_id, 8, 3);
+    proof.taux = ZnElement(other.ring_ctx, proof.taux.value);
+    EXPECT_FALSE(range::verify(pp, statement, proof));
+    proof = range::prove(pp, statement, witness);
+    witness.randomness = ZnElement(other.ring_ctx, witness.randomness.value);
+    EXPECT_THROW(range::prove(pp, statement, witness), std::invalid_argument);
+    statement.weights.front() = other.ring_ctx->get_one();
+    EXPECT_FALSE(range::verify(pp, statement, proof));
 }
 
 } // namespace

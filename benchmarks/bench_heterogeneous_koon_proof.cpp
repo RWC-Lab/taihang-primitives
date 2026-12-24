@@ -2,8 +2,8 @@
  * @file      bench_heterogeneous_koon_proof.cpp
  * @brief     Benchmark suite for heterogeneous k-out-of-n proofs.
  *
- * Each homomorphism has one input and one output. 
- * Setup and statement generation are outside the timed region. 
+ * Each homomorphism has one input and one output.
+ * Setup and statement generation are outside the timed region.
  * The same statement and witness are used for all thread counts.
  *****************************************************************************/
 
@@ -79,14 +79,17 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     protocol::Witness witness;
     protocol::Statement statement;
 
-    // Setting F_j(x) = g*x gives the common-base discrete-log relation. The
-    // prover knows the last k preimages.
+    // Setting F_j(x) = g*x gives the common-base discrete-log relation.
+    // The prover knows the last k preimages.
     for (std::size_t j = 0; j < n; ++j) {
         statement.bases.push_back({base});
         statement.outputs.push_back({hash_to_curve_standard(
             "taihang/koon-benchmark/point/" + std::to_string(j),
             "TAIHANG-PROTOCOLS-V01-P256_XMD:SHA-256_SSWU_RO_", *group)});
     }
+
+    // The same index determines the secret and its public image in the ACF workload.
+    // Only the representation of the statement changes.
     for (std::size_t i = 0; i < k; ++i) {
         const std::size_t index = n - 1 - i;
         witness.indices.push_back(index);
@@ -97,8 +100,8 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     return {std::move(witness), std::move(statement)};
 }
 
-// Verify each generated proof outside the timed region. The verification
-// benchmark uses the last proof on the same public statement.
+// Verify each generated proof outside the timed region.
+// The verification benchmark uses the last proof on the same public statement.
 Result measure(const protocol::PublicParameters& pp,
                const Workload& inputs,
                std::size_t iterations,
@@ -167,6 +170,8 @@ int main(int argc, char** argv) {
                   << std::fixed << std::setprecision(3);
         for (const auto n : kStatementCounts) {
             for (const auto k : kThresholds) {
+                // Keep the parameters and statement fixed for all thread counts.
+                // Report the one-thread time divided by the time at the current thread count.
                 set_threads(1);
                 const auto pp = protocol::setup(kCurveId, n, k, 1, 1);
                 const auto inputs = make_workload(pp);

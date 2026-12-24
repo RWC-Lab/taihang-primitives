@@ -17,6 +17,8 @@ class HeterogeneousKoonProofTest : public ::testing::Test {
 protected:
     HeterogeneousKoonProofTest() : pp(knowledge::setup(NID_X9_62_prime256v1, 4, 2, 2, 2)) {
         const evaluation::PublicParameters& cp = pp.commitment;
+        // Supply openings in reverse public order.
+        // Only positions 3 and 0 receive images computed from the witness.
         witness.indices = {3, 0};
         for (std::size_t i = 0; i < 2; ++i) {
             witness.openings.push_back({ZnElement(cp.ring_ctx, BigInt(uint64_t{i + 3})),
@@ -98,6 +100,9 @@ TEST_F(HeterogeneousKoonProofTest, BindsContextEveryMapAndEveryPublicOutput) {
 }
 
 TEST_F(HeterogeneousKoonProofTest, AcceptsArbitraryUnselectedOutputsAndMaps) {
+    // Both modified positions have s_j = 0.
+    // A fresh proof can use these public maps and images
+    // without adding a preimage to the witness.
     statement.outputs[1][0] = pp.commitment.group_ctx->get_infinity();
     statement.bases[2][0] = pp.selection.u;
     EXPECT_TRUE(knowledge::verify(pp, statement, knowledge::prove(pp, statement, witness)));
@@ -106,6 +111,8 @@ TEST_F(HeterogeneousKoonProofTest, AcceptsArbitraryUnselectedOutputsAndMaps) {
 TEST_F(HeterogeneousKoonProofTest, RejectsSplicedConsistencySelectionOrEvaluation) {
     const knowledge::Proof first = knowledge::prove(pp, statement, witness);
     const knowledge::Proof second = knowledge::prove(pp, statement, witness);
+    // The two proofs have the same statement but different P and S.
+    // Every nested proof must refer to the commitments of its own execution.
     knowledge::Proof proof = first;
     knowledge::Proof& core = proof;
     const knowledge::Proof& other = second;
@@ -146,6 +153,9 @@ TEST_F(HeterogeneousKoonProofTest, RejectsMalformedStatementAndProofDimensions) 
     EXPECT_FALSE(knowledge::verify(pp, changed, valid));
     knowledge::Proof proof = valid;
     knowledge::Proof& core = proof;
+
+    // The fixture has two output coordinates.
+    // Dropping an evaluation leaves one of the two equations unchecked.
     core.evaluations.pop_back();
     EXPECT_FALSE(knowledge::verify(pp, statement, proof));
     proof = valid;
@@ -215,6 +225,9 @@ TEST_F(HeterogeneousKoonProofTest, RejectsChangedThresholdAndParameterDimensions
 TEST_F(HeterogeneousKoonProofTest, RejectsUnexpectedEvaluationCountAndNonCanonicalFinalScalar) {
     const knowledge::Proof proof = knowledge::prove(pp, statement, witness);
     const knowledge::Proof& core = proof;
+
+    // Serialize the prefix up to the evaluation count.
+    // Its length includes both nested proofs and depends on the public dimensions.
     std::ostringstream prefix;
     prefix << core.p << core.s << core.a_x << core.f << core.selection << core.consistency;
     std::ostringstream stream;
@@ -239,6 +252,9 @@ TEST_F(HeterogeneousKoonProofTest, RejectsUnexpectedEvaluationCountAndNonCanonic
 
 TEST(HeterogeneousKoonProofStandaloneTest,
      HandlesSingleInstanceFullThresholdAndRectangularMaps) {
+    // Vary (n, k, input length, output length) independently.
+    // In particular, a rectangular map has a different number
+    // of evaluation proofs and input coordinates.
     const std::vector<std::vector<std::size_t>> test_dimensions = {
         {1, 1, 1, 1}, {2, 2, 1, 1}, {4, 4, 2, 1}, {8, 3, 3, 2}
     };

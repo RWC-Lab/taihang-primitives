@@ -22,6 +22,10 @@ namespace inner_product = taihang::zkp::range_proofs::inner_product;
 
 homogeneous::Witness make_witness(const homogeneous::PublicParameters& pp) {
     homogeneous::Witness witness;
+
+    // Reverse the order of the selected positions.
+    // The powers of e follow the witness order
+    // even though the public commitments are indexed from zero.
     for (std::size_t i = 0; i < pp.threshold; ++i) {
         witness.indices.push_back(pp.statement_count - 1 - i);
         witness.values.emplace_back(pp.ring_ctx, BigInt(uint64_t{i + 3}));
@@ -33,6 +37,9 @@ homogeneous::Witness make_witness(const homogeneous::PublicParameters& pp) {
 homogeneous::Statement make_statement(const homogeneous::PublicParameters& pp,
                                       const homogeneous::Witness& witness) {
     homogeneous::Statement statement{pp.vector_g};
+
+    // Supply openings for k positions only.
+    // The other n-k commitments remain public inputs to the index polynomials.
     for (std::size_t i = 0; i < pp.threshold; ++i) {
         statement.commitments[witness.indices[i]] =
             ec_point_msm(pp.g, witness.randomness[i], pp.h, witness.values[i]);
@@ -95,6 +102,9 @@ TEST_F(HomogeneousKoonProofTest, SetupCreatesDistinctDeterministicBases) {
 TEST_F(HomogeneousKoonProofTest, AcceptsValidProofAndExpectedSize) {
     const homogeneous::Proof proof = homogeneous::prove(pp, statement, witness);
     EXPECT_TRUE(homogeneous::verify(pp, statement, proof));
+    // Each of the k indices contributes m bit responses.
+    // The correction terms have already been summed across indices
+    // and require only m points per list.
     EXPECT_EQ(proof.linear_binary.f.size(), pp.threshold * pp.index_bits);
     EXPECT_EQ(proof.c_c.size(), pp.index_bits);
     EXPECT_EQ(proof.c_p.size(), pp.index_bits);
@@ -190,6 +200,9 @@ TEST_F(HomogeneousKoonProofTest, BindsScalarBasesAndAllGeneratorOrders) {
         changed.*member = changed.*member + pp.vector_g[0];
         EXPECT_FALSE(homogeneous::verify(changed, statement, proof));
     }
+
+    // The index basis is ordered by witness and bit position.
+    // The two indication bases are ordered by public commitment.
     for (std::vector<ECPoint> homogeneous::PublicParameters::* const member :
          {&homogeneous::PublicParameters::vector_g,
           &homogeneous::PublicParameters::vector_h,
@@ -229,7 +242,7 @@ TEST_F(HomogeneousKoonProofTest, RejectsTamperedCommitmentsAndOuterResponses) {
 }
 
 TEST_F(HomogeneousKoonProofTest, BindsBothPolynomialCommitmentsBeforeEvaluation) {
-    // The changes to the constant terms cancel at a fixed x. 
+    // The changes to the constant terms cancel at a fixed x.
     // In Figure 4 both correction terms enter the Fiat-Shamir input before x.
     const homogeneous::Proof valid = homogeneous::prove(pp, statement, witness);
     homogeneous::Proof proof = valid;
@@ -304,6 +317,8 @@ TEST_F(HomogeneousKoonProofTest, RejectsTamperedLogarithmicBinaryProof) {
 TEST_F(HomogeneousKoonProofTest, RejectsSplicedSubproofFromAnotherExecution) {
     const homogeneous::Proof first = homogeneous::prove(pp, statement, witness);
     const homogeneous::Proof second = homogeneous::prove(pp, statement, witness);
+    // Keep the outer proof fixed while exchanging one of the two bit proofs.
+    // Both must use the commitments of the same execution.
     homogeneous::Proof proof = first;
     proof.linear_binary = second.linear_binary;
     EXPECT_FALSE(homogeneous::verify(pp, statement, proof));
@@ -401,11 +416,18 @@ TEST_F(HomogeneousKoonProofTest, DeserializationRejectsAllUnexpectedVectorCounts
     const std::string encoded = stream.str();
     const std::size_t point_size = pp.group_ctx->get_point_byte_len();
     const std::size_t scalar_size = pp.ring_ctx->element_byte_len;
+
+    // Locate the three counts in order.
+    // They specify k*m bit responses, m terms in each correction list and m inner-product rounds.
     const std::size_t linear_count = 5 * point_size;
     const std::size_t polynomial_count = linear_count + sizeof(std::uint64_t) +
         (pp.index_g.size() + 2) * scalar_size;
     const std::size_t inner_count = polynomial_count + sizeof(std::uint64_t) +
         (2 * pp.index_bits + 3) * point_size + 6 * scalar_size;
+    // For n = 8 and k = 3 the lengths are 9, 3 and 3, including the embedded proof.
+    EXPECT_EQ(encoded.substr(linear_count, 8), std::string("\x09\0\0\0\0\0\0\0", 8));
+    EXPECT_EQ(encoded.substr(polynomial_count, 8), std::string("\x03\0\0\0\0\0\0\0", 8));
+    EXPECT_EQ(encoded.substr(inner_count, 8), std::string("\x03\0\0\0\0\0\0\0", 8));
     for (const std::size_t offset : {linear_count, polynomial_count, inner_count}) {
         for (const std::uint64_t count : {std::uint64_t{0},
                                           std::numeric_limits<std::uint64_t>::max()}) {

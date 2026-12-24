@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include <taihang/zkp/k_out_of_n_protocols/heterogeneous_1oon_range_proof.hpp>
 #include <taihang/zkp/sigma_protocols/fixed_weight_binary_vector_proof.hpp>
@@ -35,7 +36,7 @@ TEST(Heterogeneous1oonRangeProofStandaloneTest, ChecksTheWholeReusedBasis) {
     auto mixed = selector;
     mixed.vector_h[2] = other.vector_h[2];
     EXPECT_THROW(protocol::setup(mixed, 8), std::invalid_argument);
-    // The coefficient of H[2] is zero at index 2. 
+    // The coefficient of H[2] is zero at index 2.
     // The generator must still be valid.
     EXPECT_THROW(binary::commit_selector(mixed, 2), std::invalid_argument);
 
@@ -71,6 +72,9 @@ protected:
         const auto pair = binary::commit_selector(sp, 3);
         statement.selector = pair.first;
         witness.opening = pair.second;
+
+        // Only the image at the selected position will be replaced by F_j(a, b).
+        // The remaining images require no openings.
         for (std::size_t j = 0; j < sp.vector_length; ++j) {
             statement.bases.push_back({sp.vector_g[j], sp.vector_h[j], sp.g, sp.h});
             statement.outputs.push_back({sp.h, sp.g});
@@ -78,6 +82,8 @@ protected:
         set_preimage(256, 17);
     }
 
+    // Recompute both outputs when changing a coordinate.
+    // This keeps the map equations valid in tests of the interval alone.
     void set_preimage(std::uint64_t a, std::uint64_t b) {
         const auto& ring = pp.selector.ring_ctx;
         witness.preimage = {ZnElement(ring, BigInt(a)), ZnElement(ring, BigInt(b))};
@@ -151,6 +157,110 @@ TEST_F(Heterogeneous1oonRangeProofTest, RoundTripTruncationAndDimensions) {
     EXPECT_FALSE(truncated >> decoded);
     statement.bases.pop_back();
     EXPECT_FALSE(protocol::verify(pp, statement, valid));
+}
+
+TEST_F(Heterogeneous1oonRangeProofTest, BPPlusPlusUsesTheSharedSelectorAndOnlyOneCoordinate) {
+    const auto params = protocol::setup_bp_plus_plus(pp.selector, 8, 1);
+    EXPECT_EQ(params.range.g, pp.selector.g);
+    EXPECT_EQ(params.range.h, pp.selector.h);
+
+    // Keep 256 in the first coordinate throughout.
+    // Both endpoints of the eight-bit interval are allowed in the second coordinate.
+    for (std::uint64_t amount : {0u, 1u, 255u}) {
+        set_preimage(256, amount);
+        const auto proof = protocol::prove(params, statement, witness, "balance");
+        ASSERT_TRUE(protocol::verify(params, statement, proof, "balance"));
+        auto decoded = protocol::initialize_proof(params);
+        std::stringstream wire;
+        ASSERT_TRUE((wire << proof) && (wire >> decoded));
+        ASSERT_EQ(decoded, proof);
+        EXPECT_TRUE(protocol::verify(params, statement, decoded, "balance"));
+        EXPECT_FALSE(protocol::verify(params, statement, decoded, "payment"));
+        auto changed = params;
+        changed.range_coordinate = 0;
+        EXPECT_FALSE(protocol::verify(changed, statement, proof, "balance"));
+    }
+    set_preimage(255, 256);
+    EXPECT_THROW(protocol::prove(params, statement, witness), std::invalid_argument);
+    const auto first = protocol::setup_bp_plus_plus(pp.selector, 8, 0);
+    EXPECT_TRUE(protocol::verify(first, statement, protocol::prove(first, statement, witness)));
+    EXPECT_THROW(protocol::setup_bp_plus_plus(pp.selector, 8, 2), std::invalid_argument);
+}
+
+TEST_F(Heterogeneous1oonRangeProofTest, BPPlusPlusBindsVToThePreimageAndTheSelector) {
+    const auto params = protocol::setup_bp_plus_plus(pp.selector, 8, 1);
+    const auto proof = protocol::prove(params, statement, witness);
+    const auto other = protocol::prove(params, statement, witness);
+    ASSERT_TRUE(protocol::verify(params, statement, proof));
+
+    // The two executions open the same value under different randomness.
+    // The range proof must refer to the V used in the evaluation proof.
+    auto changed = proof;
+    changed.range = other.range;
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    changed = proof;
+    changed.v.add_inplace(pp.selector.h);
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    changed = proof;
+    changed.homomorphism = other.homomorphism;
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    changed = proof;
+    changed.range.norm.x.pop_back();
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    statement.selector = binary::commit_selector(pp.selector, 2).first;
+    EXPECT_FALSE(protocol::verify(params, statement, proof));
+    EXPECT_FALSE(protocol::verify(params, statement, protocol::prove(params, statement, witness)));
+}
+
+TEST_F(Heterogeneous1oonRangeProofTest, BPPlusPlusChecksArithmeticContexts) {
+    const auto bpp = protocol::setup_bp_plus_plus(pp.selector, 8, 1);
+    const auto proof = protocol::prove(bpp, statement, witness);
+    const auto other = protocol::setup_bp_plus_plus(NID_X9_62_prime256v1, 8, 8, 1);
+    auto mixed = proof;
+    mixed.p = other.selector.g;
+    EXPECT_FALSE(protocol::verify(bpp, statement, mixed));
+    auto opening = witness;
+    opening.preimage[0] = ZnElement(other.selector.ring_ctx, witness.preimage[0].value);
+    EXPECT_THROW(protocol::prove(bpp, statement, opening), std::invalid_argument);
+    statement.bases[0][0] = other.selector.g;
+    EXPECT_FALSE(protocol::verify(bpp, statement, proof));
+    EXPECT_THROW(protocol::prove(bpp, statement, witness), std::invalid_argument);
+}
+
+TEST_F(Heterogeneous1oonRangeProofTest, ChecksTheRepresentationAndEvaluationContexts) {
+    const auto params = protocol::setup_bp_plus_plus(pp.selector, 8, 1);
+    const auto other = protocol::setup_bp_plus_plus(NID_X9_62_prime256v1, 8, 8, 1);
+    const auto proof = protocol::prove(params, statement, witness);
+    auto invalid = params;
+    invalid.consistency = other.consistency;
+    EXPECT_FALSE(protocol::verify(invalid, statement, proof));
+    EXPECT_THROW(protocol::prove(invalid, statement, witness), std::invalid_argument);
+    invalid = params;
+    ++invalid.commitment.rounds;
+    EXPECT_FALSE(protocol::verify(invalid, statement, proof));
+    EXPECT_THROW(protocol::initialize_proof(invalid), std::invalid_argument);
+
+    // P and S share G. The first n coordinates of P - S use H instead.
+    invalid = params;
+    std::swap(invalid.commitment.vector_g[0], invalid.commitment.vector_g[1]);
+    EXPECT_THROW(protocol::initialize_proof(invalid), std::invalid_argument);
+    EXPECT_THROW(protocol::prove(invalid, statement, witness), std::invalid_argument);
+    invalid = params;
+    std::swap(invalid.consistency.g[0], invalid.consistency.g[1]);
+    EXPECT_FALSE(protocol::verify(invalid, statement, proof));
+    invalid = params;
+    std::swap(invalid.consistency.g.back(), invalid.consistency.g[params.selector.vector_length]);
+    EXPECT_THROW(protocol::initialize_proof(invalid), std::invalid_argument);
+
+    auto changed = proof;
+    changed.binary.tau = ZnElement();
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    changed = proof;
+    changed.representation.a = ZnElement(other.selector.ring_ctx, proof.representation.a.value);
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    changed = proof;
+    changed.homomorphism.equality_proof.a = ZnElement();
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
 }
 
 } // namespace

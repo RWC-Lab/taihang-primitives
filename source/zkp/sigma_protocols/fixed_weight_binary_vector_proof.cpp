@@ -36,12 +36,14 @@ Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
             std::string_view context) {
-    // A prescribed weight adds the z^2 term to the right vector in Equation (4). 
+    // A prescribed weight adds the z^2 term to the right vector in Equation (4).
     // For k = 0 the weight constraint still applies.
     return logarithmic_binary_vector::detail::prove(
         pp, {statement.p, statement.weight}, witness, context);
 }
 
+// Pass k to the verifier as well. It determines the constant term in the inner-product
+// equation even though the proof has the same size for every k.
 bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
@@ -82,6 +84,8 @@ bool detail::valid_selector(const PublicParameters& pp) {
            std::all_of(pp.vector_h.begin(), pp.vector_h.end(), valid_base);
 }
 
+// The selector is used by both components of the solvency proof.
+// Keep the encryption bases g and h together with the bases of the bit commitment.
 PublicParameters setup_selector(const std::shared_ptr<ECGroup>& group_ctx,
                                 const std::shared_ptr<Zn>& ring_ctx,
                                 const ECPoint& g,
@@ -109,12 +113,14 @@ PublicParameters setup_selector(const std::shared_ptr<ECGroup>& group_ctx,
         derive_generator("taihang/one-hot/ip-u", *group_ctx), vector_g, vector_h);
 }
 
+// Return the public point S separately from its opening (i, r).
+// The two 1-out-of-n proofs use this same opening without disclosing the index.
 std::pair<Selector, SelectorOpening> commit_selector(const PublicParameters& pp,
                                                      std::size_t index) {
     require(detail::valid_selector(pp), "invalid one-hot selector parameters");
     require(index < pp.vector_length, "one-hot selector index out of range");
 
-    // For s = e_i the coefficient of H_i is zero and all other H coefficients are -1. 
+    // For s = e_i the coefficient of H_i is zero and all other H coefficients are -1.
     // Hence S = G_i - sum_{j != i} H_j + u*r.
     const auto r = pp.ring_ctx->gen_random();
     ECPoint s = pp.vector_g[index] + pp.u * r;

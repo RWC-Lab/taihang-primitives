@@ -13,6 +13,8 @@ namespace equality = taihang::zkp::nizk::multi_exponentiation_equality;
 
 class HomomorphismEvaluationProofTest : public ::testing::Test {
 protected:
+    // Derive P and Q separately from the same a.
+    // Only the opening of P contains the blinding factor r.
     HomomorphismEvaluationProofTest()
         : pp(evaluation::setup(NID_X9_62_prime256v1, 8)),
           witness{gen_random_znelement_vector(pp.ring_ctx, 8), pp.ring_ctx->gen_random()},
@@ -41,6 +43,8 @@ TEST_F(HomomorphismEvaluationProofTest, AcceptsAndReusesParentContexts) {
 }
 
 TEST_F(HomomorphismEvaluationProofTest, RejectsWrongOpeningOrImage) {
+    // Vary the blinding factor and the public image separately
+    // so that just one of the two representations changes in each case.
     evaluation::Witness wrong = witness;
     wrong.r += pp.ring_ctx->get_one();
     EXPECT_FALSE(evaluation::verify(pp, statement, evaluation::prove(pp, statement, wrong)));
@@ -62,7 +66,7 @@ TEST_F(HomomorphismEvaluationProofTest, BindsContextImageBasesAndCommitment) {
 }
 
 TEST_F(HomomorphismEvaluationProofTest, AcceptsIdentityImageAndPadding) {
-    // For the zero homomorphism the image is always the identity. 
+    // For the zero homomorphism the image is always the identity.
     // The other equation still checks the opening of P.
     std::vector<ECPoint> bases = pp.vector_g;
     bases.back() = pp.group_ctx->get_infinity();

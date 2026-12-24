@@ -2,13 +2,13 @@
  * @file      logarithmic_binary_vector_proof.hpp
  * @brief     Logarithmic-size proof for vector commitments to bits.
  *
- * For a commitment P = sum_i (g_i*a_i + h_i*b_i) + u*r, 
- * the two constraints a_i*b_i = 0 and b_i = a_i - 1 imply that a_i is a bit. 
+ * For a commitment P = sum_i (g_i*a_i + h_i*b_i) + u*r,
+ * the two constraints a_i*b_i = 0 and b_i = a_i - 1 imply that a_i is a bit.
  * Equation (4) combines the constraints into one inner-product relation
  *
  *   <a - z*1, y^n o (b + z*1)> = (z - z^2) * sum_i y^i,
  *
- * where y^n = (1, y, ..., y^(n-1)) and o denotes componentwise multiplication. 
+ * where y^n = (1, y, ..., y^(n-1)) and o denotes componentwise multiplication.
  * The Bulletproof inner-product argument gives logarithmic proof size.
  *****************************************************************************/
 
@@ -82,7 +82,7 @@ struct Proof {
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note Initialize the point and scalar contexts 
+     * @note Initialize the point and scalar contexts
      * and both inner-product vectors before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -98,8 +98,8 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 /**
  * @brief Set up the proof with the generator bases of a parent protocol.
  *
- * The two vector bases have the same power-of-two length. 
- * The caller supplies independent, nonidentity generators in @p group_ctx 
+ * The two vector bases have the same power-of-two length.
+ * The caller supplies independent, nonidentity generators in @p group_ctx
  * and a scalar ring modulo the group order.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -114,7 +114,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 /**
  * @brief Prove that P commits to a bit vector a and the vector b = a - 1.
  *
- * The prover commits to two random vectors and to the nonconstant coefficients of t(X) = <l(X), r(X)>. 
+ * The prover commits to two random vectors
+ * and to the nonconstant coefficients of t(X) = <l(X), r(X)>.
  * The inner-product proof opens the two vectors at the Fiat-Shamir challenge x.
  */
 Proof prove(const PublicParameters& pp,
@@ -138,11 +139,12 @@ namespace detail {
 /**
  * @brief Public commitment and optional number of ones.
  *
- * A weight of zero requires every bit to be zero. 
+ * A weight of zero requires every bit to be zero.
  * An absent weight imposes only the bit constraints.
  */
 struct Relation {
     const ECPoint& p;
+    /// An absent weight imposes only the bit constraints. Zero specifies the all-zero vector.
     std::optional<std::size_t> weight;
 };
 

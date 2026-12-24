@@ -7,8 +7,6 @@
 
 #include <openssl/obj_mac.h>
 
-#include <cstdint>
-#include <ios>
 #include <istream>
 #include <locale>
 #include <ostream>
@@ -30,6 +28,8 @@ using multi_exponentiation::detail::require;
 using taihang::arithmetic::is_pow2;
 using ScalarVector = std::vector<ZnElement>;
 
+// Bind both public points and the pairs (g_i, p_i) in coordinate order.
+// The same exponent a_i is used for both members of each pair.
 std::ostringstream initial_transcript(const PublicParameters& pp,
                                       const Statement& statement,
                                       std::string_view context) {
@@ -103,6 +103,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     return pp;
 }
 
+// Each round contributes one L/R pair for each relation.
+// Both relations share the final scalar.
 Proof initialize_proof(const PublicParameters& pp) {
     return {std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)),
             std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)),
@@ -117,47 +119,14 @@ bool Proof::operator==(const Proof& other) const {
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    const std::uint64_t count = static_cast<std::uint64_t>(proof.left_g.size());
-    os.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    for (const ECPoint& point : proof.left_g) {
-        os << point;
-    }
-    for (const ECPoint& point : proof.right_g) {
-        os << point;
-    }
-    for (const ECPoint& point : proof.left_p) {
-        os << point;
-    }
-    for (const ECPoint& point : proof.right_p) {
-        os << point;
-    }
-    return os << proof.a;
+    return multi_exponentiation::detail::write_point_vectors(
+        os, {proof.left_g, proof.right_g, proof.left_p, proof.right_p}) << proof.a;
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
-    std::uint64_t count = 0;
-    if (!is.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-        return is;
-    }
     // All four point vectors contain one entry per folding round.
-    if (count != proof.left_g.size() || count != proof.right_g.size() ||
-        count != proof.left_p.size() || count != proof.right_p.size()) {
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    for (std::size_t i = 0; i < proof.left_g.size() && is; ++i) {
-        is >> proof.left_g[i];
-    }
-    for (std::size_t i = 0; i < proof.right_g.size() && is; ++i) {
-        is >> proof.right_g[i];
-    }
-    for (std::size_t i = 0; i < proof.left_p.size() && is; ++i) {
-        is >> proof.left_p[i];
-    }
-    for (std::size_t i = 0; i < proof.right_p.size() && is; ++i) {
-        is >> proof.right_p[i];
-    }
-    if (is) {
+    if (multi_exponentiation::detail::read_point_vectors(
+            is, {proof.left_g, proof.right_g, proof.left_p, proof.right_p})) {
         is >> proof.a;
     }
     return is;
@@ -187,18 +156,22 @@ Proof prove(const PublicParameters& pp,
         ZnElement(pp.ring_ctx)
     };
 
+    // Keep the original bases intact.
+    // At the beginning of each round the two current bases still have the same exponent vector.
     std::vector<ECPoint> current_g = pp.g;
     std::vector<ECPoint> current_p = pp.p;
     ScalarVector current_a = witness.a;
 
     auto transcript = initial_transcript(pp, statement, context);
 
+    // When n = 1 the verifier checks the two original points with the supplied scalar
+    // and no folding challenges.
     for (std::size_t round = 0; round < pp.rounds; ++round) {
         const std::size_t half = current_g.size() / 2;
         std::vector<const ECPoint*> points(half, nullptr);
         ScalarVector scalars(half, zero);
 
-        // Compute L_g = <g_L, a_R> and R_g = <g_R, a_L>, 
+        // Compute L_g = <g_L, a_R> and R_g = <g_R, a_L>,
         // and the corresponding cross terms for p using the same halves of a.
         for (std::size_t i = 0; i < half; ++i) {
             points[i] = &current_g[i];
@@ -226,7 +199,7 @@ Proof prove(const PublicParameters& pp,
                    << proof.left_p[round] << proof.right_p[round];
         const ZnElement x = nonzero_challenge(transcript.str(), *pp.ring_ctx);
 
-        // For either generator basis, the new point is x times the old point plus x^2*L + R. 
+        // For either generator basis, the new point is x times the old point plus x^2*L + R.
         // Folding a just once gives the common exponent vector of both new points.
         std::vector<ECPoint> next_g(half, ECPoint(pp.group_ctx));
         std::vector<ECPoint> next_p(half, ECPoint(pp.group_ctx));
@@ -251,19 +224,20 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    const std::size_t rounds = folding_rounds(pp.vector_length);
-    if (!is_pow2(pp.vector_length) ||
-        pp.g.size() != pp.vector_length ||
-        pp.p.size() != pp.vector_length ||
-        pp.rounds != rounds ||
+    const multi_exponentiation::detail::ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!is_pow2(pp.vector_length) || pp.g.size() != pp.vector_length ||
+        pp.p.size() != pp.vector_length || pp.rounds != folding_rounds(pp.vector_length) ||
         proof.left_g.size() != pp.rounds || proof.right_g.size() != pp.rounds ||
-        proof.left_p.size() != pp.rounds || proof.right_p.size() != pp.rounds) {
+        proof.left_p.size() != pp.rounds || proof.right_p.size() != pp.rounds ||
+        !ctx.point(statement.g) || !ctx.point(statement.p) || !ctx.scalar(proof.a) ||
+        !ctx.points(proof.left_g) || !ctx.points(proof.right_g) ||
+        !ctx.points(proof.left_p) || !ctx.points(proof.right_p)) {
         return false;
     }
 
     auto transcript = initial_transcript(pp, statement, context);
 
-    // The two bases have the same folding coefficients because both relations use the same challenges.
+    // Both relations use the same challenges and hence the same folding coefficients.
     const ZnElement one = pp.ring_ctx->get_one();
     ScalarVector challenges(pp.rounds, one);
     ScalarVector weights(1, one);
@@ -282,7 +256,7 @@ bool verify(const PublicParameters& pp,
         }
     }
 
-    // Each pair x_r^2*L_r + R_r is multiplied by the product of the challenges after round r. 
+    // Each pair x_r^2*L_r + R_r is multiplied by the product of the challenges after round r.
     // G and P acquire the product of all challenges.
     ScalarVector suffix(pp.rounds + 1, one);
     for (std::size_t round = pp.rounds; round > 0; --round) {

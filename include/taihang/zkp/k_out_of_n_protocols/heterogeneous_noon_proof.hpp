@@ -2,11 +2,11 @@
  * @file      heterogeneous_noon_proof.hpp
  * @brief     Heterogeneous n-out-of-n proof.
  *
- * For public homomorphisms F_1, ..., F_n and images Y_1, ..., Y_n, 
+ * For public homomorphisms F_1, ..., F_n and images Y_1, ..., Y_n,
  * the prover demonstrates knowledge of x_j satisfying F_j(x_j) = Y_j for every j.
  *
- * When k = n the indication bit vector is public and consists entirely of ones. 
- * The prover commits directly to the preimages 
+ * When k = n the indication bit vector is public and consists entirely of ones.
+ * The prover commits directly to the preimages
  * and proves one aggregate homomorphism equation.
  *****************************************************************************/
 
@@ -45,6 +45,7 @@ struct Witness {
 
 /** @brief Commitment P to the preimages and proof of homomorphism evaluation. */
 struct Proof {
+    /// The opening is ordered by input coordinate, with all n positions together.
     ECPoint p;
     nizk::homomorphism_evaluation::Proof evaluation;
 
@@ -88,7 +89,8 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify the heterogeneous n-out-of-n proof.
  *
- * The verifier derives the coefficients of the aggregate homomorphism from the public statement and P.
+ * The verifier derives the coefficients of the aggregate homomorphism
+ * from the public statement and P.
  */
 bool verify(const PublicParameters& pp,
             const Statement& statement,

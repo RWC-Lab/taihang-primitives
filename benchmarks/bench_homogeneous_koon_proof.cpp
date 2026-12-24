@@ -2,8 +2,8 @@
  * @file      bench_homogeneous_koon_proof.cpp
  * @brief     Benchmark suite for homogeneous k-out-of-n proofs.
  *
- * The prover knows openings of k distinct commitments. 
- * Setup, witness generation, and statement construction 
+ * The prover knows openings of k distinct commitments.
+ * Setup, witness generation, and statement construction
  * are outside the timed region.
  *****************************************************************************/
 
@@ -70,6 +70,8 @@ void set_threads(int count) {
     omp_set_num_threads(count);
 }
 
+// Use the public generators as the n-k remaining commitments.
+// The witness contains no openings for those positions.
 Workload make_workload(const protocol::PublicParameters& pp) {
     const std::size_t n = pp.statement_count;
     const std::size_t k = pp.threshold;
@@ -77,7 +79,7 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     protocol::Witness witness;
     protocol::Statement statement{pp.vector_g};
 
-    // Use the same bit length and ordering of the indices as in the range benchmark. 
+    // Use the same bit length and ordering of the indices as in the range benchmark.
     // This proof establishes only knowledge of the openings.
     const BigInt bound(std::uint64_t{1} << kRangeBits);
     for (std::size_t i = 0; i < k; ++i) {
@@ -91,7 +93,7 @@ Workload make_workload(const protocol::PublicParameters& pp) {
     return {std::move(witness), std::move(statement)};
 }
 
-// Verify each generated proof outside the timed region. 
+// Verify each generated proof outside the timed region.
 // The verification benchmark uses the last proof on the same public statement.
 Result measure(const protocol::PublicParameters& pp,
                const Workload& inputs,
@@ -161,6 +163,8 @@ int main(int argc, char** argv) {
                   << std::fixed << std::setprecision(3);
         for (const auto n : kStatementCounts) {
             for (const auto k : kThresholds) {
+                // Keep the parameters and statement fixed for all thread counts.
+                // Report the one-thread time divided by the time at the current thread count.
                 set_threads(1);
                 const auto pp = protocol::setup(kCurveId, n, k);
                 const auto inputs = make_workload(pp);

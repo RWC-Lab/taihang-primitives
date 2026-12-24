@@ -12,6 +12,8 @@ using namespace taihang;
 namespace noon = zkp::koon::heterogeneous_noon;
 
 TEST(HeterogeneousNoonProofStandaloneTest, BindsContextForOneScalarAndPaddedMaps) {
+    // At n = 1 the commitment needs no folding.
+    // At n = 3 and 5 the additional coordinates must leave the public image unchanged.
     for (const std::size_t n : {1U, 3U, 5U}) {
         const auto pp = noon::setup(NID_X9_62_prime256v1, n, 1, 1);
         const auto& cp = pp.commitment;
@@ -34,7 +36,7 @@ protected:
     HeterogeneousNoonProofTest() : pp(noon::setup(NID_X9_62_prime256v1, 3, 2, 3)) {
         const auto& cp = pp.commitment;
 
-        // Three preimages of length two require two padding coordinates. 
+        // Three preimages of length two require two padding coordinates.
         // Each homomorphism has three outputs, so its input and output dimensions differ.
         for (std::size_t j = 0; j < pp.statement_count; ++j) {
             const auto row = gen_random_znelement_vector(cp.ring_ctx, 2);
@@ -71,6 +73,9 @@ TEST_F(HeterogeneousNoonProofTest, PaddedRectangularMapsAndStreamInput) {
 
 TEST_F(HeterogeneousNoonProofTest, RequiresEveryPreimageAndEveryOutput) {
     const auto proof = noon::prove(pp, statement, witness);
+
+    // Every position contributes to the aggregate.
+    // Check a change to the preimage and a change to the third output separately for each map.
     for (std::size_t j = 0; j < pp.statement_count; ++j) {
         auto invalid = witness;
         invalid.openings[j][0] += pp.commitment.ring_ctx->get_one();

@@ -53,6 +53,9 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
         out << generator;
     }
     out << statement.p;
+
+    // The order of c_1,...,c_n determines both the evaluation points of q and the powers
+    // of rho used to combine the n equations.
     for (const auto& point : statement.c) {
         out << point;
     }
@@ -63,13 +66,15 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
 std::vector<ECPoint> batched_bases(const PublicParameters& pp,
                                    const Statement& statement,
                                    const ScalarVector& rho_power) {
+    // Collect the coefficient of each coordinate of y in the weighted sum of the n
+    // homomorphisms. The result is a single map on the opening of P.
     const std::size_t n = pp.statement_count;
     const std::size_t degree = n - pp.threshold;
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
 
-    // The first n-k bases correspond to the nonconstant coefficients of q. 
-    // The following n bases correspond to b_1, ..., b_n. 
+    // The first n-k bases correspond to the nonconstant coefficients of q.
+    // The following n bases correspond to b_1, ..., b_n.
     // The remaining k bases are the identity.
     std::vector<ECPoint> bases(pp.vector_length, pp.group_ctx->get_infinity());
     ScalarVector evaluation_power(n, one);
@@ -79,7 +84,7 @@ std::vector<ECPoint> batched_bases(const PublicParameters& pp,
         indices[j] = ZnElement(pp.ring_ctx, BigInt(uint64_t{j + 1}));
     }
 
-    // The paper numbers the evaluation points from 1. 
+    // The paper numbers the evaluation points from 1.
     // For the coefficient of X^(i+1), point c[j] therefore has weight rho^j * (j+1)^(i+1).
     for (std::size_t i = 0; i < degree; ++i) {
         for (std::size_t j = 0; j < n; ++j) {
@@ -91,7 +96,7 @@ std::vector<ECPoint> batched_bases(const PublicParameters& pp,
         }
     }
 
-    // Moving g*b_j to the left gives the coefficient -rho^(j-1)*g. 
+    // Moving g*b_j to the left gives the coefficient -rho^(j-1)*g.
     // The constant coefficient of q contributes -sum_j rho^(j-1)*c_j on the right.
     for (std::size_t j = 0; j < n; ++j) {
         bases[degree + j] = pp.g * (-rho_power[j]);
@@ -130,6 +135,8 @@ PublicParameters setup(int curve_id,
     return pp;
 }
 
+// The Attema-Cramer-Fehr proof supplies its own commitment basis.
+// Use that basis in the equality proof so the first equation refers to the original P.
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                        const std::shared_ptr<Zn>& ring_ctx,
                        std::size_t statement_count,
@@ -166,6 +173,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     return pp;
 }
 
+// The number of folded coordinates is determined by the padded commitment basis, independently
+// of the number of nonzero entries in y.
 Proof initialize_proof(const PublicParameters& pp) {
     return {ECPoint(pp.group_ctx), ECPoint(pp.group_ctx), ZnElement(pp.ring_ctx),
             {std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)),
@@ -226,7 +235,7 @@ Proof prove(const PublicParameters& pp,
         {}
     };
 
-    // Hash both first-round commitments to obtain e. 
+    // Hash both first-round commitments to obtain e.
     // The common response vector is z = alpha + e*y.
     transcript << rho << proof.a_p << proof.a_f;
     const ZnElement e = nonzero_challenge(transcript.str(), *pp.ring_ctx);
@@ -238,7 +247,7 @@ Proof prove(const PublicParameters& pp,
     proof.f = beta + e * witness.r;
 
     transcript << e << proof.f;
-    // For a valid opening the image of y is -sum_j rho^(j-1)*c_j. 
+    // For a valid opening the image of y is -sum_j rho^(j-1)*c_j.
     // The prover evaluates the homomorphism on the supplied witness.
     const multi_exponentiation_equality::PublicParameters equality_pp =
         multi_exponentiation_equality::setup(

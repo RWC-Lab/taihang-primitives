@@ -8,8 +8,13 @@
  *   C = u*sigma + <H, l> + <G, n>,
  *   sigma = <c, l> + sum_i mu^(i+1) * n_i^2,    mu = rho^2.
  *
- * Each round folds the even and odd coordinates of both vectors. Once
- * fewer than six scalars remain, the prover sends them to the verifier.
+ * For the challenge gamma, one round replaces the public commitment by
+ *
+ *   C' = C + gamma*X + (gamma^2 - 1)*R.
+ *
+ * The prover folds the even and odd coordinates of both vectors and
+ * replaces rho by rho^2. Once fewer than six scalars remain, the prover
+ * sends them to the verifier.
  * This argument provides compression only. In a range proof the outer
  * protocol masks the witness before invoking the argument.
  *****************************************************************************/
@@ -30,18 +35,29 @@ namespace taihang::zkp::range_proofs::norm_linear {
 
 /** @brief Generator bases for the norm and linear terms. */
 struct PublicParameters {
-    int curve_id;
+    /// OpenSSL curve identifier for P-256.
+    int curve_id = 0;
+
+    /// Shared elliptic-curve context and scalar field modulo the group order.
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
-    ECPoint u; ///< Generator carrying sigma.
-    std::vector<ECPoint> vector_g; ///< Generators for n.
-    std::vector<ECPoint> vector_h; ///< Generators for l.
+
+    /// Generator carrying sigma.
+    ECPoint u;
+
+    /// Generator basis for the norm vector n.
+    std::vector<ECPoint> vector_g;
+
+    /// Generator basis for the linear vector l.
+    std::vector<ECPoint> vector_h;
 };
 
 /** @brief Commitment C, coefficients of l, and square root of the weight. */
 struct Statement {
     ECPoint commitment;
+    /// One public coefficient for each entry of the linear witness l.
     std::vector<ZnElement> c;
+    /// The first norm coordinate has weight rho^2, the next rho^4, and so on.
     ZnElement rho;
 };
 
@@ -53,24 +69,31 @@ struct Witness {
 
 /** @brief Commitments X and R for each round and the final opening. */
 struct Proof {
+    /// Coefficients of gamma and gamma^2 - 1 in the folded commitment.
     std::vector<ECPoint> x;
     std::vector<ECPoint> r;
+
+    /// The two folded vectors contain fewer than six scalars in total.
     std::vector<ZnElement> l;
     std::vector<ZnElement> n;
 
     bool operator==(const Proof& other) const = default;
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
-    /** @note Call initialize_proof() with the expected dimensions first. */
+    /** @note Call initialize_proof() first. A failed read leaves the proof unchanged. */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
 };
 
 /**
  * @brief Derive independent P-256 generators for two nonempty vectors.
+ * @param curve_id OpenSSL identifier of P-256.
  * @param norm_length Number of entries in n.
  * @param linear_length Number of entries in l and c.
+ * @note Each vector is padded separately. Neither length has to be a power of two.
  */
-PublicParameters setup(int curve_id, std::size_t norm_length, std::size_t linear_length);
+PublicParameters setup(int curve_id,
+                       std::size_t norm_length,
+                       std::size_t linear_length);
 
 /** @brief Initialize the point and scalar contexts for deserialization. */
 Proof initialize_proof(const PublicParameters& pp);
@@ -98,13 +121,21 @@ namespace detail {
 /** @brief Reuse the value base u and blinding base H_0 of a range proof. */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group,
                        const std::shared_ptr<Zn>& ring,
-                       const ECPoint& u, const ECPoint& h0,
-                       std::size_t norm_length, std::size_t linear_length);
+                       const ECPoint& u,
+                       const ECPoint& h0,
+                       std::size_t norm_length,
+                       std::size_t linear_length);
 
 /** @brief Initialize a proof using a prefix of the norm generators. */
-Proof initialize_proof(const PublicParameters& pp, std::size_t norm_length);
+Proof initialize_proof(const PublicParameters& pp,
+                       std::size_t norm_length);
 
-/** @brief Append a labelled nonzero challenge to the transcript. */
+/**
+ * @brief Derive and append a nonzero Fiat-Shamir challenge.
+ *
+ * Exclude -1, ..., -excluded_negatives when the reciprocal argument
+ * requires a nonzero denominator for every digit.
+ */
 ZnElement challenge(std::ostringstream& transcript, const Zn& ring,
                     std::string_view label, unsigned excluded_negatives = 0);
 
@@ -118,8 +149,10 @@ std::istream& read_point(std::istream& is, ECPoint& point);
  * rho and c. The norm vector uses the first witness.n.size() generators.
  */
 Proof prove_embedded(const PublicParameters& pp,
-                     const std::vector<ZnElement>& c, const ZnElement& rho,
-                     Witness witness, std::string_view parent_context);
+                     const std::vector<ZnElement>& c,
+                     const ZnElement& rho,
+                     Witness witness,
+                     std::string_view parent_context);
 
 /**
  * @brief Verify an opening of C = u*p_s + <G, p_n> + <points, scalars>.
@@ -128,10 +161,14 @@ Proof prove_embedded(const PublicParameters& pp,
  * into the final MSM. The length of p_n determines the active generators.
  */
 bool verify_embedded(const PublicParameters& pp,
-                     const std::vector<ZnElement>& c, const ZnElement& rho,
-                     const ZnElement& p_s, const std::vector<ZnElement>& p_n,
-                     std::vector<const ECPoint*> points, std::vector<ZnElement> scalars,
-                     const Proof& proof, std::string_view parent_context);
+                     const std::vector<ZnElement>& c,
+                     const ZnElement& rho,
+                     const ZnElement& p_s,
+                     const std::vector<ZnElement>& p_n,
+                     std::vector<const ECPoint*> points,
+                     std::vector<ZnElement> scalars,
+                     const Proof& proof,
+                     std::string_view parent_context);
 
 } // namespace detail
 } // namespace taihang::zkp::range_proofs::norm_linear

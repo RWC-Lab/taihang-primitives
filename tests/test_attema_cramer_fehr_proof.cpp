@@ -21,6 +21,9 @@ namespace equality = taihang::zkp::nizk::multi_exponentiation_equality;
 
 acf::Witness make_witness(const acf::PublicParameters& pp) {
     acf::Witness witness;
+
+    // Choose the last k positions in reverse order
+    // so the i-th secret cannot be indexed by its public position.
     for (std::size_t i = 0; i < pp.threshold; ++i) {
         witness.indices.push_back(pp.statement_count - 1 - i);
         witness.secrets.emplace_back(pp.ring_ctx, BigInt(uint64_t{i + 7}));
@@ -31,6 +34,9 @@ acf::Witness make_witness(const acf::PublicParameters& pp) {
 acf::Statement make_statement(const acf::PublicParameters& pp,
                               const acf::Witness& witness) {
     acf::Statement statement{std::vector<ECPoint>(pp.statement_count, ECPoint(pp.group_ctx))};
+
+    // Start with points for which the witness supplies no logarithms.
+    // Replace just the selected entries by g*secrets[i].
     for (std::size_t j = 0; j < pp.statement_count; ++j) {
         statement.points[j] = pp.vector_g[j];
     }
@@ -80,6 +86,9 @@ TEST_F(AttemaCramerFehrProofTest, SetupCreatesDistinctDeterministicBases) {
 TEST_F(AttemaCramerFehrProofTest, AcceptsValidProofAndLogarithmicSize) {
     const acf::Proof proof = acf::prove(pp, statement, witness);
     EXPECT_TRUE(acf::verify(pp, statement, proof));
+
+    // The equality proof folds a vector of length 2*n after padding.
+    // Each round contributes two pairs of points.
     const equality::Proof& folded = proof.amortized_homomorphism.equality_proof;
     EXPECT_EQ(folded.left_g.size(), pp.rounds);
     EXPECT_EQ(folded.right_g.size(), pp.rounds);
@@ -121,7 +130,7 @@ TEST_F(AttemaCramerFehrProofTest, AcceptsZeroAndModularBoundarySecrets) {
 }
 
 TEST_F(AttemaCramerFehrProofTest, NeedsNoSecretsForUnselectedPublicPoints) {
-    // At the unselected indices q(j+1) = 0, 
+    // At the unselected indices q(j+1) = 0,
     // so the witness remains valid after replacing the corresponding public points.
     acf::Statement changed = statement;
     changed.points[0] = pp.group_ctx->get_infinity();
@@ -177,6 +186,8 @@ TEST_F(AttemaCramerFehrProofTest, BindsScalarBasesAndGeneratorOrder) {
         changed.*member = changed.*member + pp.vector_g[0];
         EXPECT_FALSE(acf::verify(changed, statement, proof));
     }
+    // The basis of P follows the coefficient order of q and then the order of the public points.
+    // Permuting just two bases changes the statement.
     acf::PublicParameters changed = pp;
     std::swap(changed.vector_g[0], changed.vector_g[1]);
     EXPECT_FALSE(acf::verify(changed, statement, proof));
@@ -221,6 +232,9 @@ TEST_F(AttemaCramerFehrProofTest, RejectsTamperedFoldingMessagesAndFinalScalar) 
 TEST_F(AttemaCramerFehrProofTest, RejectsSplicedSubproofFromAnotherExecution) {
     acf::Proof proof = acf::prove(pp, statement, witness);
     const acf::Proof other = acf::prove(pp, statement, witness);
+
+    // Both executions use the same public points.
+    // The second evaluation proof refers to a different commitment P.
     proof.amortized_homomorphism = other.amortized_homomorphism;
     EXPECT_FALSE(acf::verify(pp, statement, proof));
 }
@@ -295,6 +309,9 @@ TEST_F(AttemaCramerFehrProofTest, DeserializationRejectsUnexpectedFoldingCount) 
     std::stringstream stream;
     stream << acf::prove(pp, statement, witness);
     const std::string encoded = stream.str();
+
+    // The embedded folding count follows P,
+    // the two masking commitments and the blinding response.
     const std::size_t offset = 3 * pp.group_ctx->get_point_byte_len() +
                                pp.ring_ctx->element_byte_len;
     for (const std::uint64_t count : {std::uint64_t{0},

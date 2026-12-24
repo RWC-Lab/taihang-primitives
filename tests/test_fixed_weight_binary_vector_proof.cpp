@@ -20,6 +20,8 @@ namespace inner_product = taihang::zkp::range_proofs::inner_product;
 
 binary_vector::Statement commit(const binary_vector::PublicParameters& pp,
                                 const binary_vector::Witness& witness) {
+    // Count entries equal to one directly.
+    // This gives the expected public weight independently of the polynomial identity in the proof.
     std::size_t weight = 0;
     for (const ZnElement& a : witness.a) {
         if (a == pp.ring_ctx->get_one()) {
@@ -48,7 +50,7 @@ protected:
 };
 
 TEST_F(FixedWeightBinaryVectorProofTest, SeparatesOrdinaryAndFixedWeightProofsWithSharedBases) {
-    // Both proofs have the same commitment and opening. 
+    // Both proofs have the same commitment and opening.
     // Only one includes the public weight in its statement.
     namespace ordinary = taihang::zkp::nizk::logarithmic_binary_vector;
     const ordinary::Statement bits{statement.p};
@@ -145,6 +147,8 @@ TEST_F(FixedWeightBinaryVectorProofTest, AcceptsAllZeroAndAllOneVectorsWithBound
 }
 
 TEST_F(FixedWeightBinaryVectorProofTest, RejectsNonBinaryVectorDespiteCorrectOpeningAndComplement) {
+    // Keep b = a - 1 and recompute the commitment.
+    // Neither 2 nor -1 is a bit even though both are valid elements of the scalar field.
     for (const BigInt& value : {BigInt(uint64_t{2}), pp.ring_ctx->modulus - kBigIntOne}) {
         binary_vector::Witness wrong = witness;
         wrong.a[0] = ZnElement(pp.ring_ctx, value);
@@ -225,6 +229,9 @@ TEST_F(FixedWeightBinaryVectorProofTest, RejectsTamperedOuterPointsAndScalars) {
 
 TEST_F(FixedWeightBinaryVectorProofTest, RejectsTamperedInnerProductProof) {
     const binary_vector::Proof valid = binary_vector::prove(pp, statement, witness);
+
+    // Keep the outer polynomial commitments fixed and vary one member of each L/R pair.
+    // Each pair enters the next folding challenge.
     for (std::size_t round = 0; round < pp.rounds; ++round) {
         for (std::vector<ECPoint> inner_product::Proof::* const member :
              {&inner_product::Proof::left,
@@ -309,6 +316,10 @@ TEST_F(FixedWeightBinaryVectorProofTest, DeserializationRejectsUnexpectedInnerPr
     stream << binary_vector::prove(pp, statement, witness);
     std::string encoded = stream.str();
     const std::uint64_t count = std::numeric_limits<std::uint64_t>::max();
+
+    // The count following A, T1, T2 and the three scalar responses
+    // belongs to the inner-product proof.
+    // Its expected value is log_2(n).
     const std::size_t offset = 3 * pp.group_ctx->get_point_byte_len() +
                                3 * pp.ring_ctx->element_byte_len;
     encoded.replace(offset, sizeof(count), reinterpret_cast<const char*>(&count), sizeof(count));
@@ -342,6 +353,8 @@ TEST_F(FixedWeightBinaryVectorProofTest, DeserializationRejectsNonCanonicalScala
 }
 
 TEST(FixedWeightBinaryVectorProofStandaloneTest, HandlesSmallAndSingleElementVectors) {
+    // At length one the inner-product proof has no folding rounds.
+    // Both possible public weights still enter the outer proof.
     for (const std::size_t length : {1U, 2U, 4U, 16U}) {
         const binary_vector::PublicParameters pp = binary_vector::setup(NID_X9_62_prime256v1,
             length);
@@ -404,6 +417,9 @@ TEST_F(FixedWeightBinaryVectorProofTest, RejectsInvalidSetupAndProverContracts) 
 TEST_F(FixedWeightBinaryVectorProofTest, RejectsWrongPublicWeight) {
     const binary_vector::Proof proof = binary_vector::prove(pp, statement, witness);
     binary_vector::Statement changed = statement;
+
+    // Keep P and its opening fixed.
+    // Check both the original proof and a fresh proof made with the wrong public count.
     changed.weight += 1;
     EXPECT_FALSE(binary_vector::verify(pp, changed, proof));
     EXPECT_FALSE(binary_vector::verify(pp, changed, binary_vector::prove(pp, changed, witness)));

@@ -7,6 +7,7 @@
 
 #include <openssl/bn.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <istream>
@@ -25,6 +26,7 @@
 namespace taihang::zkp::range_proofs::aggregate_range {
 namespace {
 
+using nizk::multi_exponentiation::detail::ProofContext;
 using nizk::multi_exponentiation::detail::commit_vectors;
 using nizk::multi_exponentiation::detail::derive_generator;
 using nizk::multi_exponentiation::detail::dot;
@@ -46,7 +48,7 @@ ScalarVector compute_s(const ScalarVector& x_square,
         s[0] *= inverse;
     }
 
-    // The first fold corresponds to the most significant index bit. 
+    // The first fold corresponds to the most significant index bit.
     // Clearing the highest set bit gives an earlier coefficient that differs by a factor x_r^2.
     for (std::size_t i = 1; i < vector_length; ++i) {
         const auto highest_bit = static_cast<std::size_t>(std::bit_width(i) - 1);
@@ -92,7 +94,7 @@ std::size_t padded_length(std::size_t bits, std::size_t count) {
         return 0;
     }
 
-    // Pad the concatenated bit vector to the next power of two. 
+    // Pad the concatenated bit vector to the next power of two.
     // The offset of value j remains j*range_bits.
     std::size_t length = 1;
     while (length < bits * count) {
@@ -105,12 +107,24 @@ std::size_t padded_length(std::size_t bits, std::size_t count) {
 }
 
 bool valid_dimensions(const PublicParameters& pp) {
-    return pp.vector_length > 0 &&
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    return pp.group_ctx && pp.ring_ctx && pp.curve_id == pp.group_ctx->curve_id &&
+           pp.ring_ctx->modulus == pp.group_ctx->order && pp.vector_length > 0 &&
+           pp.range_bits < pp.ring_ctx->modulus.get_bit_length() &&
            pp.vector_length == padded_length(pp.range_bits, pp.value_count) &&
            pp.rounds < sizeof(std::size_t) * 8 &&
            (std::size_t{1} << pp.rounds) == pp.vector_length &&
-           pp.vector_g.size() == pp.vector_length &&
-           pp.vector_h.size() == pp.vector_length;
+           pp.vector_g.size() == pp.vector_length && pp.vector_h.size() == pp.vector_length &&
+           ctx.point(pp.g) && ctx.point(pp.h) && ctx.point(pp.u) &&
+           !pp.g.is_at_infinity() && !pp.h.is_at_infinity() && !pp.u.is_at_infinity();
+}
+
+bool valid_generators(const PublicParameters& pp) {
+    const auto generator = [&](const ECPoint& p) {
+        return p.group_ctx == pp.group_ctx.get() && p.pt_ptr && !p.is_at_infinity();
+    };
+    return std::all_of(pp.vector_g.begin(), pp.vector_g.end(), generator) &&
+           std::all_of(pp.vector_h.begin(), pp.vector_h.end(), generator);
 }
 
 ZnElement challenge(const std::string& transcript, const Zn& ring) {
@@ -130,7 +144,7 @@ std::string initial_transcript(const PublicParameters& pp,
         << pp.curve_id << '/' << pp.range_bits << '/' << pp.value_count << '/'
         << context.size() << '/' << context << pp.g << pp.h << pp.u;
 
-    // A public V and its weights precede A and S in the transcript. 
+    // A public V and its weights precede A and S in the transcript.
     // In prove_delayed(), A and S determine the challenge z used to construct V.
     if (statement) {
         out << statement->aggregate;
@@ -142,11 +156,12 @@ std::string initial_transcript(const PublicParameters& pp,
 }
 
 bool valid_weights(const PublicParameters& pp, const Statement& statement) {
-    if (statement.weights.size() != pp.value_count) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (statement.weights.size() != pp.value_count || !ctx.point(statement.aggregate)) {
         return false;
     }
     for (const ZnElement& weight : statement.weights) {
-        if (weight.value.is_zero()) {
+        if (!ctx.scalar(weight) || weight.value.is_zero()) {
             return false;
         }
     }
@@ -157,8 +172,8 @@ bool valid_weights(const PublicParameters& pp, const Statement& statement) {
 ScalarVector bit_coefficients(const PublicParameters& pp,
                               const ScalarVector& weights,
                               const ZnElement& factor) {
-    // For bit i of value j, d_{j*b+i} = factor*w_j*2^i. 
-    // Thus <a_L, d> equals factor*sum_j w_j*v_j. 
+    // For bit i of value j, d_{j*b+i} = factor*w_j*2^i.
+    // Thus <a_L, d> equals factor*sum_j w_j*v_j.
     // The coefficients of the padding bits are zero.
     ScalarVector result(pp.vector_length, pp.ring_ctx->get_zero());
     const ScalarVector two =
@@ -224,7 +239,8 @@ inner_product::Witness evaluate(detail::Polynomial&& polynomial,
                                 const ZnElement& x,
                                 const ZnElement& blinding,
                                 Proof& proof) {
-    // Evaluate l(X) and r(X) at x. The blinding factor of V already includes the common multiplier used in d.
+    // Evaluate l(X) and r(X) at x.
+    // The blinding factor of V already includes the common multiplier used in d.
     for (std::size_t i = 0; i < polynomial.l0.size(); ++i) {
         polynomial.l0[i] += polynomial.l1[i] * x;
         polynomial.r0[i] += polynomial.r1[i] * x;
@@ -243,8 +259,10 @@ DelayedProof prove_impl(const PublicParameters& pp,
                         std::string_view context) {
     require(valid_dimensions(pp),
             "aggregate-range parameter dimensions mismatch");
-    require(values.size() == pp.value_count,
-            "aggregate-range witness length mismatch");
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    require(values.size() == pp.value_count && ctx.scalar(randomness) &&
+                (!per_value_randomness || ctx.scalars(*per_value_randomness)),
+            "aggregate-range invalid witness");
     require(!statement || valid_weights(pp, *statement),
             "aggregate-range invalid weights");
     DelayedProof proof = initialize_delayed_proof(pp);
@@ -257,7 +275,7 @@ DelayedProof prove_impl(const PublicParameters& pp,
     const ZnElement z = challenge(transcript.str(), *pp.ring_ctx);
     transcript << z;
 
-    // The polynomial equation contains z^2*V for a public weighted sum. 
+    // The polynomial equation contains z^2*V for a public weighted sum.
     // In prove_delayed() the weights z^(j+2) already include z^2.
     ScalarVector weights;
     ZnElement aggregate_r = randomness;
@@ -277,7 +295,7 @@ DelayedProof prove_impl(const PublicParameters& pp,
             ec_point_msm(pp.g, aggregate_r, pp.h, dot(weights, values));
     }
 
-    // Include the newly computed V before deriving x. 
+    // Include the newly computed V before deriving x.
     // A public V already entered the transcript before y and z.
     if (!statement) {
         transcript << proof.aggregate;
@@ -287,7 +305,7 @@ DelayedProof prove_impl(const PublicParameters& pp,
     const ZnElement x = challenge(transcript.str(), *pp.ring_ctx);
     auto witness = evaluate(std::move(polynomial), x, factor * aggregate_r, proof);
 
-    // Derive e after the scalar responses are fixed. 
+    // Derive e after the scalar responses are fixed.
     // The standalone inner-product proof also includes its public point in the transcript.
     transcript << x << proof.taux << proof.mu << proof.t;
     const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
@@ -311,10 +329,10 @@ bool verify_impl(const PublicParameters& pp,
                  const Proof& proof,
                  std::string_view context,
                  const ECPoint* delayed_aggregate = nullptr) {
-    if (!valid_dimensions(pp) || proof.inner_product.left.size() != pp.rounds ||
-        proof.inner_product.right.size() != pp.rounds ||
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!detail::valid_proof(pp, proof) || !valid_generators(pp) ||
         (statement && !valid_weights(pp, *statement)) ||
-        (!statement && !delayed_aggregate)) {
+        (!statement && (!delayed_aggregate || !ctx.point(*delayed_aggregate)))) {
         return false;
     }
     std::ostringstream transcript;
@@ -382,7 +400,7 @@ inner_product::PublicParameters scale_bases(inner_product::PublicParameters pp,
         throw std::invalid_argument("inner-product factor dimension mismatch");
     }
 
-    // The factors depend on the transcript. 
+    // The factors depend on the transcript.
     // Scale a copy of the generators so subsequent proofs can reuse the public parameters.
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         pp.h[i] = pp.h[i] * h_factors[i];
@@ -421,8 +439,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
             range_bits < ring_ctx->modulus.get_bit_length(),
             "aggregate-range invalid dimensions or range width");
     for (const ECPoint* base : {&g, &h, &u}) {
-        require(base->group_ctx == group_ctx.get() &&
-                !base->is_at_infinity(),
+        require(base->group_ctx == group_ctx.get() && base->pt_ptr &&
+                base->is_on_curve() && !base->is_at_infinity(),
                 "aggregate-range invalid base");
     }
     PublicParameters pp{
@@ -439,6 +457,9 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
         std::vector<ECPoint>(length, ECPoint(group_ctx)),
         std::vector<ECPoint>(length, ECPoint(group_ctx))
     };
+
+    // Derive a generator pair for every padded coordinate.
+    // In the padded part A commits to (0, -1) and S still commits to two random masks.
     for (std::size_t i = 0; i < length; ++i) {
         pp.vector_g[i] = derive_generator("taihang/aggregate-range/vector-g/" +
                                               std::to_string(i),
@@ -456,16 +477,18 @@ bool Proof::operator==(const Proof& other) const {
            inner_product == other.inner_product;
 }
 
+// The number of L/R pairs follows from the padded length.
+// Initialize the proof with the same public parameters before reading it.
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    return os << proof.a << proof.s << proof.t1 << proof.t2 << proof.taux
-              << proof.mu << proof.t << proof.inner_product;
+    os << proof.a << proof.s << proof.t1 << proof.t2 << proof.taux << proof.mu << proof.t;
+    return detail::write_inner_product(os, proof.inner_product);
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
     is >> proof.a >> proof.s >> proof.t1 >> proof.t2 >> proof.taux >>
         proof.mu >> proof.t;
     if (is) {
-        is >> proof.inner_product;
+        detail::read_inner_product(is, proof.inner_product);
     }
     return is;
 }
@@ -474,16 +497,18 @@ bool DelayedProof::operator==(const DelayedProof& other) const {
     return Proof::operator==(other) && aggregate == other.aggregate;
 }
 
+// Only the delayed proof carries V. In the public case it is supplied in the statement.
 std::ostream& operator<<(std::ostream& os, const DelayedProof& proof) {
-    return os << proof.a << proof.s << proof.aggregate << proof.t1 << proof.t2
-              << proof.taux << proof.mu << proof.t << proof.inner_product;
+    os << proof.a << proof.s << proof.aggregate << proof.t1 << proof.t2
+       << proof.taux << proof.mu << proof.t;
+    return detail::write_inner_product(os, proof.inner_product);
 }
 
 std::istream& operator>>(std::istream& is, DelayedProof& proof) {
     is >> proof.a >> proof.s >> proof.aggregate >> proof.t1 >> proof.t2 >>
         proof.taux >> proof.mu >> proof.t;
     if (is) {
-        is >> proof.inner_product;
+        detail::read_inner_product(is, proof.inner_product);
     }
     return is;
 }
@@ -507,7 +532,7 @@ DelayedProof prove_delayed(const PublicParameters& pp,
                            const ScalarVector& values,
                            const ScalarVector& randomness,
                            std::string_view context) {
-    require(randomness.size() == pp.value_count,
+    require(pp.ring_ctx && randomness.size() == pp.value_count,
             "aggregate-range randomness length mismatch");
     return prove_impl(
         pp, nullptr, values, pp.ring_ctx->get_zero(), &randomness, context);
@@ -519,13 +544,19 @@ bool verify_delayed(const PublicParameters& pp,
     return verify_impl(pp, nullptr, proof, context, &proof.aggregate);
 }
 
+// The heterogeneous range proof needs the coefficients of V
+// for its additional homomorphism equation.
+// It also checks the range proof separately.
 ScalarVector delayed_weights(const PublicParameters& pp,
                              const DelayedProof& proof,
                              std::string_view context) {
     require(valid_dimensions(pp),
             "aggregate-range parameter dimensions mismatch");
 
-    // The powers of z determine V. Reconstruct z from A and S before including V in the transcript.
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    require(ctx.point(proof.a) && ctx.point(proof.s), "invalid aggregate-range commitments");
+
+    // Reconstruct z from A and S before including V in the transcript.
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << initial_transcript(pp, nullptr, context) << proof.a << proof.s;
@@ -539,7 +570,10 @@ ScalarVector delayed_weights(const PublicParameters& pp,
     return result;
 }
 
+// Each inner-product round halves the padded vector
+// and contributes one pair of points to the proof.
 Proof initialize_proof(const PublicParameters& pp) {
+    require(valid_dimensions(pp), "aggregate-range parameter dimensions mismatch");
     const ECPoint point(pp.group_ctx);
     const ZnElement scalar(pp.ring_ctx);
     const std::vector<ECPoint> rounds(pp.rounds, point);
@@ -553,9 +587,34 @@ DelayedProof initialize_delayed_proof(const PublicParameters& pp) {
 
 namespace detail {
 
+// Use the same count encoding for an embedded inner-product proof and its parent.
+// The standalone inner-product stream uses the host byte order.
+std::ostream& write_inner_product(std::ostream& os, const inner_product::Proof& proof) {
+    return nizk::multi_exponentiation::detail::write_point_vectors(os, {proof.left, proof.right})
+        << proof.a << proof.b;
+}
+
+std::istream& read_inner_product(std::istream& is, inner_product::Proof& proof) {
+    if (nizk::multi_exponentiation::detail::read_point_vectors(is, {proof.left, proof.right})) {
+        is >> proof.a >> proof.b;
+    }
+    return is;
+}
+
+bool valid_proof(const PublicParameters& pp, const Proof& proof) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    const auto& ip = proof.inner_product;
+    return valid_dimensions(pp) && ip.left.size() == pp.rounds && ip.right.size() == pp.rounds &&
+           ctx.point(proof.a) && ctx.point(proof.s) && ctx.point(proof.t1) && ctx.point(proof.t2) &&
+           ctx.scalar(proof.taux) && ctx.scalar(proof.mu) && ctx.scalar(proof.t) &&
+           ctx.points(ip.left) && ctx.points(ip.right) && ctx.scalar(ip.a) && ctx.scalar(ip.b);
+}
+
 ProverState prepare(const PublicParameters& pp, const ScalarVector& values, Proof& proof) {
-    require(valid_dimensions(pp) && values.size() == pp.value_count,
-            "aggregate-range preparation dimensions mismatch");
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    require(valid_dimensions(pp) && valid_generators(pp) &&
+            values.size() == pp.value_count && ctx.scalars(values),
+            "aggregate-range invalid values or dimensions");
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
     ProverState state{
@@ -567,7 +626,7 @@ ProverState prepare(const PublicParameters& pp, const ScalarVector& values, Proo
         pp.ring_ctx->gen_random()
     };
 
-    // Encode each value in little-endian order. 
+    // Encode each value in little-endian order.
     // The unused coordinates have (a_L, a_R) = (0, -1) and independent masks.
     for (std::size_t j = 0; j < pp.value_count; ++j) {
         for (std::size_t bit = 0; bit < pp.range_bits; ++bit) {
@@ -580,7 +639,7 @@ ProverState prepare(const PublicParameters& pp, const ScalarVector& values, Proo
         }
     }
 
-    // A and S commit to the bit vectors and their masks before the parent derives any weights. 
+    // A and S commit to the bit vectors and their masks before the parent derives any weights.
     // Both commitments use h as their blinding base.
     proof.a = commit_vectors(pp.vector_g,
                              pp.vector_h,
@@ -619,7 +678,7 @@ Polynomial commit(const PublicParameters& pp,
         poly.r1[i] *= y_power[i];
     }
 
-    // The public aggregate and delta determine t(0). 
+    // The public aggregate and delta determine t(0).
     // Commit to the linear and quadratic coefficients of t(X) = <l(X), r(X)>.
     proof.t1 = ec_point_msm(pp.g, poly.tau1, pp.h,
                             dot(poly.l1, poly.r0) + dot(poly.l0, poly.r1));
@@ -636,7 +695,7 @@ void respond(const PublicParameters& pp,
              Proof& proof,
              std::string_view context) {
     // Figure 5 supplies the blinding factor gamma after division by x_1^m.
-    // Continue the parent transcript through the scalar responses and the embedded inner-product proof.
+    // Append the scalar responses and the inner-product proof to the parent transcript.
     const auto witness = evaluate(std::move(polynomial), x, z * z * aggregate_r, proof);
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
@@ -655,20 +714,20 @@ bool verify_embedded(const PublicParameters& pp,
                      const ZnElement& x,
                      const Proof& proof,
                      std::string_view context) {
-    if (!valid_dimensions(pp) || weights.size() != pp.value_count ||
-        aggregate_points.empty() ||
-        aggregate_points.size() != aggregate_scalars.size() ||
-        proof.inner_product.left.size() != pp.rounds ||
-        proof.inner_product.right.size() != pp.rounds) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!valid_proof(pp, proof) || !valid_generators(pp) || weights.size() != pp.value_count ||
+        aggregate_points.empty() || aggregate_points.size() != aggregate_scalars.size() ||
+        !ctx.scalars(aggregate_scalars) || !ctx.scalar(y) || y.value.is_zero() ||
+        !ctx.scalar(z) || z.value.is_zero() || !ctx.scalar(x) || x.value.is_zero()) {
         return false;
     }
     for (const ECPoint* point : aggregate_points) {
-        if (!point || point->group_ctx != pp.group_ctx.get()) {
+        if (!point || !ctx.point(*point)) {
             return false;
         }
     }
     for (const ZnElement& weight : weights) {
-        if (weight.value.is_zero()) {
+        if (!ctx.scalar(weight) || weight.value.is_zero()) {
             return false;
         }
     }
@@ -678,7 +737,7 @@ bool verify_embedded(const PublicParameters& pp,
     transcript.imbue(std::locale::classic());
     transcript << context;
 
-    // The verification equation contains z^2*V. 
+    // The verification equation contains z^2*V.
     // Apply the same z^2 to every bit coefficient in d.
     const ZnElement z_square = z * z;
     const ScalarVector coefficients = bit_coefficients(pp, weights, z_square);
@@ -694,7 +753,7 @@ bool verify_embedded(const PublicParameters& pp,
     transcript << proof.taux << proof.mu << proof.t;
     const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
 
-    // Reconstruct the folding challenges from the parent transcript and the L/R pairs. 
+    // Reconstruct the folding challenges from the parent transcript and the L/R pairs.
     // Reversing the s-vector gives the inverse coefficients for H.
     ScalarVector ip_x(pp.rounds, zero);
     ScalarVector ip_square(pp.rounds, zero);
@@ -735,7 +794,7 @@ bool verify_embedded(const PublicParameters& pp,
     points[cursor] = &proof.t2;
     scalars[cursor++] = batch * x * x;
 
-    // Subtract the public point of the inner-product argument. 
+    // Subtract the public point of the inner-product argument.
     // This changes the signs of the G and H coefficients in inner_statement().
     for (std::size_t i = 0; i < length; ++i) {
         points[cursor] = &pp.vector_g[i];
@@ -792,7 +851,11 @@ bool verify_scaled_inner_product(const inner_product::PublicParameters& pp,
                                  const std::vector<ZnElement>& h_factors,
                                  const ZnElement& u_factor,
                                  std::string_view context) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
     return h_factors.size() == pp.vector_length && pp.h.size() == pp.vector_length &&
+           proof.left.size() == pp.rounds && proof.right.size() == pp.rounds &&
+           ctx.points(proof.left) && ctx.points(proof.right) &&
+           ctx.scalar(proof.a) && ctx.scalar(proof.b) &&
            inner_product::verify(scale_bases(pp, h_factors, u_factor), statement, proof, context);
 }
 

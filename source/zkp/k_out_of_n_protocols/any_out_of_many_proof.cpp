@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include <taihang/utility/arithmetic.hpp>
+#include <taihang/zkp/range_proofs/aggregate_range_proof.hpp>
 #include <taihang/zkp/sigma_protocols/multi_exponentiation_proof.hpp>
 
 namespace taihang::zkp::koon::any_out_of_many {
@@ -28,6 +29,7 @@ using nizk::multi_exponentiation::detail::powers;
 using nizk::multi_exponentiation::detail::require;
 
 namespace inner = taihang::zkp::range_proofs::inner_product;
+namespace aggregate = range_proofs::aggregate_range::detail;
 using ScalarVector = std::vector<ZnElement>;
 
 bool valid_dimensions(const PublicParameters& pp, const Statement& statement) {
@@ -42,9 +44,9 @@ inner::PublicParameters inner_parameters(const PublicParameters& pp,
                                          const Statement& statement,
                                          const ScalarVector& inverse_y,
                                          const ZnElement& e) {
-    // Set G'_i = y^(-i)*G_i + C_i. 
-    // The first term cancels the factor y^i in l_i(x). 
-    // The second contributes sum_i l_i(x)*C_i to the inner-product statement. 
+    // Set G'_i = y^(-i)*G_i + C_i.
+    // The first term cancels the factor y^i in l_i(x).
+    // The second contributes sum_i l_i(x)*C_i to the inner-product statement.
     // The scalar e multiplies the inner-product base u.
     std::vector<ECPoint> g(pp.statement_count,
                            ECPoint(pp.group_ctx));
@@ -58,6 +60,8 @@ inner::PublicParameters inner_parameters(const PublicParameters& pp,
             pp.group_ctx, pp.ring_ctx, std::move(g), pp.vector_h, pp.u * e};
 }
 
+// Bind the public count k and the ordered list of n commitments.
+// The exponent of y below refers to a position in this list.
 void append_first(std::ostream& out,
                   const PublicParameters& pp,
                   const Statement& statement,
@@ -112,20 +116,22 @@ bool Proof::operator==(const Proof& other) const {
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    return os << proof.a << proof.s << proof.t1 << proof.t2 << proof.e
-              << proof.taux << proof.mu << proof.t << proof.f_s
-              << proof.inner_product;
+    os << proof.a << proof.s << proof.t1 << proof.t2 << proof.e
+       << proof.taux << proof.mu << proof.t << proof.f_s;
+    return aggregate::write_inner_product(os, proof.inner_product);
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
     is >> proof.a >> proof.s >> proof.t1 >> proof.t2 >> proof.e >> proof.taux >>
         proof.mu >> proof.t >> proof.f_s;
     if (is) {
-        is >> proof.inner_product;
+        aggregate::read_inner_product(is, proof.inner_product);
     }
     return is;
 }
 
+// The bit vector has length n for every k. Its inner-product proof therefore contains log_2(n)
+// pairs of points even when k is small.
 Proof initialize_proof(const PublicParameters& pp) {
     const std::shared_ptr<ECGroup> group = pp.group_ctx;
     const std::shared_ptr<Zn> ring = pp.ring_ctx;
@@ -156,7 +162,7 @@ Proof prove(const PublicParameters& pp,
     const std::shared_ptr<Zn> ring = pp.ring_ctx;
     const ZnElement one = ring->get_one();
 
-    // Commit to b and b - 1^n in A and to their random masks in S. 
+    // Commit to b and b - 1^n in A and to their random masks in S.
     // The challenges y and z depend on both commitments.
     const ZnElement alpha = ring->gen_random();
     const ZnElement beta = ring->gen_random();
@@ -185,7 +191,7 @@ Proof prove(const PublicParameters& pp,
     //   l_i(X) = y^i * (b_i - z + s_Li*X),
     //   r_i(X) = b_i - 1 + z + z^2*y^(-i) + s_Ri*X.
     //
-    // The inverse power of y makes the coefficient of each bit 
+    // The inverse power of y makes the coefficient of each bit
     // in the weight constraint independent of i.
     ScalarVector l0(n, ring->get_zero());
     ScalarVector l1(n, ring->get_zero());
@@ -196,7 +202,7 @@ Proof prove(const PublicParameters& pp,
         r0[i] = a_right[i] + z + z * z * inverse_y[i];
     }
 
-    // The bit constraints and sum_i b_i = k determine t(0). 
+    // The bit constraints and sum_i b_i = k determine t(0).
     // Only the linear and quadratic coefficients of t(X) = <l(X), r(X)> require commitments.
     const ZnElement t1 = dot(l1, r0) + dot(l0, s_right);
     const ZnElement t2 = dot(l1, s_right);
@@ -205,7 +211,7 @@ Proof prove(const PublicParameters& pp,
     proof.t1 = ec_point_msm(pp.g, t1, pp.h, tau1);
     proof.t2 = ec_point_msm(pp.g, t2, pp.h, tau2);
 
-    // The commitment E = sum_i l_{1,i}*C_i - g*r_s precedes x. 
+    // The commitment E = sum_i l_{1,i}*C_i - g*r_s precedes x.
     // The term -x*g*r_s cancels the corresponding term in g*f_s.
     const ZnElement r_s = ring->gen_random();
     proof.e = commit_vector(statement.commitments, pp.g, l1, -r_s);
@@ -221,7 +227,7 @@ Proof prove(const PublicParameters& pp,
     proof.taux = tau1 * x + tau2 * x * x;
     proof.mu = alpha + beta * x;
 
-    // For each i with b_i = 1, use the next opening in the witness. 
+    // For each i with b_i = 1, use the next opening in the witness.
     // Its coefficient y^i depends on the index of the public commitment, giving
     //   f_s = x*r_s + sum_{i in S} y^i*r_i.
     proof.f_s = r_s * x;
@@ -250,16 +256,24 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
+    const nizk::multi_exponentiation::detail::ProofContext ctx{
+        pp.group_ctx.get(), pp.ring_ctx.get()};
+    const auto& opening = proof.inner_product;
     if (!valid_dimensions(pp, statement) ||
-        proof.inner_product.left.size() !=
-            folding_rounds(pp.statement_count) ||
-        proof.inner_product.right.size() !=
-            folding_rounds(pp.statement_count)) {
+        opening.left.size() != folding_rounds(pp.statement_count) ||
+        opening.right.size() != opening.left.size() || !ctx.points(statement.commitments) ||
+        !ctx.point(proof.a) || !ctx.point(proof.s) || !ctx.point(proof.t1) ||
+        !ctx.point(proof.t2) || !ctx.point(proof.e) || !ctx.scalar(proof.taux) ||
+        !ctx.scalar(proof.mu) || !ctx.scalar(proof.t) || !ctx.scalar(proof.f_s) ||
+        !ctx.points(opening.left) || !ctx.points(opening.right) ||
+        !ctx.scalar(opening.a) || !ctx.scalar(opening.b)) {
         return false;
     }
     const std::shared_ptr<Zn> ring = pp.ring_ctx;
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
+    // Replay the challenges in order. E is a point fixed before x, whereas e is the scalar
+    // used to scale u after the four responses are known.
     append_first(transcript, pp, statement, proof, context);
     const ZnElement y = nonzero_challenge(transcript.str(), *ring);
     transcript << y;

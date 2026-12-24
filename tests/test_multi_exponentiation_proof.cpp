@@ -59,6 +59,7 @@ TEST_F(MultiExponentiationProofTest, SetupReusesParentContextsAndBases) {
 TEST_F(MultiExponentiationProofTest, AcceptsValidProofAndExpectedSize) {
     const multi_exp::Proof proof = multi_exp::prove(pp, statement, witness);
     EXPECT_TRUE(multi_exp::verify(pp, statement, proof));
+    // The number of pairs grows as log_2(n). Only one exponent remains after the last fold.
     EXPECT_EQ(proof.left.size(), pp.rounds);
     EXPECT_EQ(proof.right.size(), pp.rounds);
     std::stringstream stream;
@@ -81,6 +82,37 @@ TEST_F(MultiExponentiationProofTest, AcceptsZeroAndModularBoundaryWitnesses) {
     changed.g = ec_point_msm(pp.g, boundary.a);
     EXPECT_TRUE(multi_exp::verify(
         pp, changed, multi_exp::prove(pp, changed, boundary)));
+}
+
+TEST_F(MultiExponentiationProofTest, EncodesOneLittleEndianCountForBothPointVectors) {
+    auto proof = multi_exp::prove(pp, statement, witness);
+    std::ostringstream encoded;
+    encoded << proof;
+    ASSERT_TRUE(encoded);
+    EXPECT_EQ(encoded.str().substr(0, 8), std::string("\x03\0\0\0\0\0\0\0", 8));
+
+    // The same number of rounds in the opposite byte order must fail before reading L and R.
+    auto bytes = encoded.str();
+    std::swap(bytes[0], bytes[7]);
+    std::istringstream reversed(bytes);
+    auto decoded = multi_exp::initialize_proof(pp);
+    EXPECT_FALSE(reversed >> decoded);
+
+    proof.right.pop_back();
+    std::ostringstream mismatched;
+    EXPECT_FALSE(mismatched << proof);
+    decoded.right.pop_back();
+    const auto previous = decoded;
+    std::istringstream original(encoded.str());
+    EXPECT_FALSE(original >> decoded);
+    EXPECT_EQ(decoded, previous);
+}
+
+TEST(MultiExponentiationProofStandaloneTest, EncodesMultibyteVectorLengths) {
+    std::stringstream stream;
+    multi_exp::detail::write_count(stream, 0x01020304U);
+    EXPECT_EQ(stream.str(), std::string("\x04\x03\x02\x01\0\0\0\0", 8));
+    EXPECT_TRUE(multi_exp::detail::read_count(stream, 0x01020304U));
 }
 
 TEST_F(MultiExponentiationProofTest, RejectsWrongWitnessAndStatement) {
@@ -119,6 +151,8 @@ TEST_F(MultiExponentiationProofTest, BindsAssociatedContextAndGeneratorOrder) {
 
 TEST_F(MultiExponentiationProofTest, RejectsMalformedDimensions) {
     const multi_exp::Proof valid = multi_exp::prove(pp, statement, witness);
+    // The verifier needs exactly log_2(n) pairs.
+    // Shorten one list and extend the other in separate copies of a valid proof.
     multi_exp::Proof proof = valid;
     proof.left.pop_back();
     EXPECT_FALSE(multi_exp::verify(pp, statement, proof));
@@ -209,6 +243,9 @@ TEST(MultiExponentiationProofStandaloneTest, TwoElementFoldMatchesDirectEquation
     const multi_exp::Proof proof = multi_exp::prove(pp, statement, witness, "first");
     ASSERT_EQ(proof.left.size(), 1U);
     ASSERT_EQ(proof.right.size(), 1U);
+
+    // With a single fold, L and R use the opposite halves of the original exponent vector.
+    // Their values are independent of the challenge.
     EXPECT_EQ(proof.left[0], pp.g[0] * witness.a[1]);
     EXPECT_EQ(proof.right[0], pp.g[1] * witness.a[0]);
     ASSERT_TRUE(multi_exp::verify(pp, statement, proof, "first"));

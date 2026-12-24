@@ -2,16 +2,16 @@
  * @file      heterogeneous_koon_proof.hpp
  * @brief     Heterogeneous k-out-of-n proof.
  *
- * Given n group homomorphisms F_j and public images Y_j, 
- * the prover demonstrates knowledge of preimages at k distinct indices. 
- * Let s be the indication bit vector of this subset. 
+ * Given n group homomorphisms F_j and public images Y_j,
+ * the prover demonstrates knowledge of preimages at k distinct indices.
+ * Let s be the indication bit vector of this subset.
  * In Figure 6 the prover commits to
  *
  *   y = (s, s_1*x_1, ..., s_n*x_n)
  *
- * in P and to (s, s - 1^n) in S. 
- * The bit proof establishes that s contains exactly k ones. 
- * The proof of representation of P-S identifies the first n coordinates of y with s. 
+ * in P and to (s, s - 1^n) in S.
+ * The bit proof establishes that s contains exactly k ones.
+ * The proof of representation of P-S identifies the first n coordinates of y with s.
  * The remaining proof checks F_j(y_j) = s_j*Y_j for all j, where y_j = s_j*x_j.
  *****************************************************************************/
 
@@ -44,7 +44,7 @@ struct PublicParameters {
 /**
  * @brief Public homomorphisms and their images.
  *
- * For input dimension d, `bases[j][q*d+i]` is the coefficient of input i in output q of F_j. 
+ * For input dimension d, `bases[j][q*d+i]` is the coefficient of input i in output q of F_j.
  * The corresponding public image is `outputs[j][q]`.
  */
 struct Statement {
@@ -73,13 +73,15 @@ struct Proof {
     ECPoint a_x;
     ZnElement f;
     nizk::multi_exponentiation::Proof consistency;
-    /// One proof per output coordinate, followed by the range proof's additional homomorphism when present.
+    /// One proof per output coordinate,
+    /// followed by the range proof's additional homomorphism when present.
     std::vector<nizk::homomorphism_evaluation::Proof> evaluations;
     bool operator==(const Proof& other) const;
     bool operator!=(const Proof& other) const { return !(*this == other); }
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note Initialize the point and scalar contexts and the proofs for all output coordinates before deserialization.
+     * @note Initialize the point and scalar contexts
+     * and the proofs for all output coordinates before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
 };
@@ -128,7 +130,9 @@ namespace detail {
  * The state contains the secret indices and preimages and must remain private.
  */
 struct ProverState {
+    /// Opening vector of P, with s first and the preimage blocks in statement order.
     std::vector<ZnElement> y;
+    /// Coefficients of G and H in S, namely s and s - 1^n.
     std::vector<ZnElement> selection;
     std::vector<ZnElement> complement;
     ZnElement r_p;
@@ -137,7 +141,9 @@ struct ProverState {
     ECPoint s;
 };
 
+/** Check the public dimensions of the commitment and selection proofs. */
 bool valid_parameters(const PublicParameters& pp);
+/** Check all n matrices and images against the prescribed input and output lengths. */
 bool valid_statement(const PublicParameters& pp, const Statement& statement);
 /** @brief Construct y and commit to y and s with independent blinding factors. */
 ProverState prepare(const PublicParameters& pp, const Witness& witness);
@@ -148,8 +154,7 @@ std::string binding_context(const PublicParameters& pp,
                             const ECPoint& s,
                             std::string_view context);
 /**
- * @brief Prove the relations in Figure 6 with an optional additional
- * homomorphism.
+ * @brief Prove the relations in Figure 6 with an optional additional homomorphism.
  *
  * The range proof supplies the bases and image for the aggregate commitment.
  * Its transcript must bind both to the preceding range proof.

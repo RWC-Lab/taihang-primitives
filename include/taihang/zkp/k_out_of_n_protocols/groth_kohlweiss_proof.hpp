@@ -2,15 +2,15 @@
  * @file      groth_kohlweiss_proof.hpp
  * @brief     Groth-Kohlweiss 1-out-of-n proof of an opening to zero.
  *
- * For n = 2^m commitments, 
- * the prover knows an index l and a blinding factor r such that C_l = g*r. 
- * The protocol in Section 3.1 commits to the m bits of l 
+ * For n = 2^m commitments,
+ * the prover knows an index l and a blinding factor r such that C_l = g*r.
+ * The protocol in Section 3.1 commits to the m bits of l
  * and proves that each entry is a bit.
  *
- * For every public index j, 
- * the bit responses determine a polynomial p_j(X) of degree at most m. 
- * Its coefficient of X^m is one for j = l and zero otherwise. 
- * Subtracting the correction terms for the lower degrees 
+ * For every public index j,
+ * the bit responses determine a polynomial p_j(X) of degree at most m.
+ * Its coefficient of X^m is one for j = l and zero otherwise.
+ * Subtracting the correction terms for the lower degrees
  * leaves a commitment to zero.
  *****************************************************************************/
 
@@ -81,7 +81,8 @@ Proof initialize_proof(const PublicParameters& pp);
 /**
  * @brief Prove knowledge of an opening to zero for one of the n commitments.
  * @param context Optional associated data that must also be supplied to verify().
- * @throws std::invalid_argument If the dimensions or contexts are incompatible or the supplied opening is invalid.
+ * @throws std::invalid_argument If the dimensions or contexts are incompatible
+ * or the supplied opening is invalid.
  */
 Proof prove(const PublicParameters& pp,
             const Statement& statement,
@@ -100,7 +101,7 @@ namespace detail {
 /**
  * @brief Compute the coefficients of the index polynomials in Equation (7).
  *
- * Entry (d, j) is the coefficient of X^d in p_j(X), for 0 <= d < m. 
+ * Entry (d, j) is the coefficient of X^d in p_j(X), for 0 <= d < m.
  * The coefficient of X^m is determined by the committed index and is omitted.
  */
 std::vector<std::vector<ZnElement>> selector_coefficients(std::span<const ZnElement> bits,

@@ -2,14 +2,14 @@
  * @file      amortized_homomorphism_proof.hpp
  * @brief     Amortized proof of homomorphism evaluation for the ACF protocol.
  *
- * Section 4.1 reduces k-out-of-n knowledge to n homomorphism equations 
- * on one committed vector. 
+ * Section 4.1 reduces k-out-of-n knowledge to n homomorphism equations
+ * on one committed vector.
  * For discrete logarithms these equations are
  *
  *   c_j * q(j) = g * b_j,     j = 1, ..., n,
  *
- * where q(0) = 1 and deg(q) <= n - k. 
- * The verifier's challenge rho combines the equations into one homomorphism. 
+ * where q(0) = 1 and deg(q) <= n - k.
+ * The verifier's challenge rho combines the equations into one homomorphism.
  * A compressed sigma protocol proves that its preimage is the vector committed in P.
  *****************************************************************************/
 
@@ -62,7 +62,7 @@ struct Statement {
  *
  *   y = (a_1, ..., a_{n-k}, b_1, ..., b_n, 0^k).
  *
- * The last k entries extend the vector to a power-of-two length. 
+ * The last k entries extend the vector to a power-of-two length.
  * They have zero coefficients in every homomorphism.
  */
 struct Witness {
@@ -102,8 +102,9 @@ PublicParameters setup(int curve_id,
 /**
  * @brief Set up the argument with the commitment basis of a parent protocol.
  *
- * @note The vector basis has length 2*n. 
- * The caller supplies nonidentity bases g and u and independent generators for the unpadded coordinates.
+ * @note The vector basis has length 2*n.
+ * The caller supplies nonidentity bases g and u
+ * and independent generators for the unpadded coordinates.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                        const std::shared_ptr<Zn>& ring_ctx,
@@ -125,7 +126,7 @@ Proof prove(const PublicParameters& pp,
 /**
  * @brief Verify the amortized proof of homomorphism evaluation.
  *
- * The verifier reconstructs the aggregate homomorphism from the public points and rho. 
+ * The verifier reconstructs the aggregate homomorphism from the public points and rho.
  * Its image is determined by the constant coefficient q(0) = 1.
  *
  * @param context Associated data used by the prover.

@@ -44,7 +44,7 @@ bool valid_dimensions(const PublicParameters& pp) {
            pp.rounds == folding_rounds(pp.vector_length);
 }
 
-// Include the generator bases and the public commitment in the Fiat-Shamir input. 
+// Include the generator bases and the public commitment in the Fiat-Shamir input.
 // The proof with a prescribed weight also binds k, including k = 0.
 std::ostringstream initial_transcript(const PublicParameters& pp,
                                       const Relation& statement,
@@ -78,8 +78,8 @@ ECPoint unblinded_commitment(const PublicParameters& pp,
     const std::size_t length = pp.vector_length;
     const ZnElement weight_term = statement.weight ? z * z : pp.ring_ctx->get_zero();
 
-    // The inner-product basis is H'_i = H_i*y^(-i). 
-    // In the original basis the shifts are -z on G_i and z on H_i, 
+    // The inner-product basis is H'_i = H_i*y^(-i).
+    // In the original basis the shifts are -z on G_i and z on H_i,
     // with an additional z^2*y^(-i) on H_i for a prescribed weight.
     std::vector<const ECPoint*> points(2 * length + 3, nullptr);
     ScalarVector scalars(2 * length + 3, pp.ring_ctx->get_zero());
@@ -130,6 +130,9 @@ PublicParameters detail::setup(int curve_id, std::size_t vector_length, const st
     pp.rounds = folding_rounds(vector_length);
     pp.group_ctx = std::make_shared<ECGroup>(curve_id);
     pp.ring_ctx = std::make_shared<Zn>(pp.group_ctx->order);
+
+    // The labels distinguish the blinding base u of the vector commitment
+    // from the base used for the inner product.
     pp.g = pp.group_ctx->get_generator();
     pp.h = derive_generator(domain + "/base-h", *pp.group_ctx);
     pp.u = derive_generator(domain + "/base-u", *pp.group_ctx);
@@ -192,6 +195,7 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     return pp;
 }
 
+// One pair of inner-product commitments is needed for each halving of the original bit vector.
 Proof initialize_proof(const PublicParameters& pp) {
     return {ECPoint(pp.group_ctx), ECPoint(pp.group_ctx), ECPoint(pp.group_ctx),
             ZnElement(pp.ring_ctx), ZnElement(pp.ring_ctx), ZnElement(pp.ring_ctx),
@@ -207,18 +211,20 @@ bool Proof::operator==(const Proof& other) const {
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    return os << proof.a << proof.t1 << proof.t2 << proof.t << proof.tau
-              << proof.mu << proof.inner_product;
+    os << proof.a << proof.t1 << proof.t2 << proof.t << proof.tau << proof.mu;
+    return aggregate::write_inner_product(os, proof.inner_product);
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
     is >> proof.a >> proof.t1 >> proof.t2 >> proof.t >> proof.tau >> proof.mu;
     if (is) {
-        is >> proof.inner_product;
+        aggregate::read_inner_product(is, proof.inner_product);
     }
     return is;
 }
 
+// An absent weight specifies the binary relation alone.
+// A prescribed weight of zero is handled by the fixed-weight proof.
 Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
@@ -235,6 +241,8 @@ bool verify(const PublicParameters& pp,
 
 namespace detail {
 
+// The two public interfaces share the proof of the bit equations.
+// The optional weight affects both the transcript and the constant term of t(X).
 Proof prove(const PublicParameters& pp,
             const Relation& statement,
             const Witness& witness,
@@ -250,7 +258,7 @@ Proof prove(const PublicParameters& pp,
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
 
-    // A commits to independent random vectors alpha and beta. 
+    // A commits to independent random vectors alpha and beta.
     // Both P and A enter the transcript before the challenges y and z.
     const ScalarVector alpha = gen_random_znelement_vector(pp.ring_ctx, length);
     const ScalarVector beta = gen_random_znelement_vector(pp.ring_ctx, length);
@@ -272,7 +280,7 @@ Proof prove(const PublicParameters& pp,
     const ScalarVector y_power = powers(length, y);
     const ScalarVector y_inverse_power = powers(length, y.inv());
 
-    // Equation (4) uses r(X) = y^n o (b + z*1 + beta*X). 
+    // Equation (4) uses r(X) = y^n o (b + z*1 + beta*X).
     // Adding z^2*1 to r(X) introduces the weight constraint in the constant term.
     const ZnElement weight_term = statement.weight ? z * z : zero;
     ScalarVector l0(length, zero);
@@ -284,7 +292,7 @@ Proof prove(const PublicParameters& pp,
         r1[i] = y_power[i] * beta[i];
     }
 
-    // Since l(X) = l_0 + alpha*X and r(X) = r_0 + r_1*X, 
+    // Since l(X) = l_0 + alpha*X and r(X) = r_0 + r_1*X,
     // the two nonconstant coefficients are <alpha,r_0> + <l_0,r_1> and <alpha,r_1>.
     const ZnElement t1 = dot(alpha, r0) + dot(l0, r1);
     const ZnElement t2 = dot(alpha, r1);
@@ -306,7 +314,8 @@ Proof prove(const PublicParameters& pp,
     proof.tau = tau1 * x + tau2 * x * x;
     proof.mu = witness.r + rho * x;
 
-    // Bind the unblinded commitment and t(x) before deriving the factor e for the inner-product generator.
+    // Bind the unblinded commitment and t(x)
+    // before deriving the factor e for the inner-product generator.
     const ECPoint p = unblinded_commitment(pp, statement, proof, x, z, y_inverse_power);
     transcript << p << proof.t;
     const ZnElement e = nonzero_challenge(transcript.str(), *pp.ring_ctx);
@@ -315,7 +324,7 @@ Proof prove(const PublicParameters& pp,
     const inner_product::Statement ip_statement{ec_point_msm(
         p, one, ip_pp.u, e * proof.t)};
 
-    // Scaling H_i by y^(-i) cancels the factor y^i in r_i(x). 
+    // Scaling H_i by y^(-i) cancels the factor y^i in r_i(x).
     // The generator e*u_ip carries the claimed inner product t(x).
     proof.inner_product = aggregate::prove_scaled_inner_product(
         ip_pp,
@@ -331,9 +340,13 @@ bool verify(const PublicParameters& pp,
             const Relation& statement,
             const Proof& proof,
             std::string_view context) {
+    const multi_exponentiation::detail::ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
     if (!valid_dimensions(pp) || (statement.weight && *statement.weight > pp.vector_length) ||
         proof.inner_product.left.size() != pp.rounds ||
-        proof.inner_product.right.size() != pp.rounds) {
+        proof.inner_product.right.size() != pp.rounds ||
+        !ctx.point(statement.p) || !ctx.point(proof.a) ||
+        !ctx.point(proof.t1) || !ctx.point(proof.t2) ||
+        !ctx.scalar(proof.t) || !ctx.scalar(proof.tau) || !ctx.scalar(proof.mu)) {
         return false;
     }
     const ZnElement one = pp.ring_ctx->get_one();
@@ -369,7 +382,7 @@ bool verify(const PublicParameters& pp,
         return false;
     }
 
-    // Reconstruct the commitment to l(x) and r(x) from the public inputs. 
+    // Reconstruct the commitment to l(x) and r(x) from the public inputs.
     // The inner-product argument checks <l(x), r(x)> = t.
     const ECPoint p = unblinded_commitment(pp, statement, proof, x, z, y_inverse_power);
     transcript << p << proof.t;

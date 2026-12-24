@@ -58,8 +58,8 @@ ScalarVector selection_polynomial(const PublicParameters& pp,
             continue;
         }
 
-        // The roots j+1 are nonzero, so q(0) remains one. 
-        // Multiply in descending order of degree to preserve the coefficients 
+        // The roots j+1 are nonzero, so q(0) remains one.
+        // Multiply in descending order of degree to preserve the coefficients
         // needed in the next iteration.
         const ZnElement root(pp.ring_ctx, BigInt(uint64_t{j + 1}));
         const ZnElement factor = -root.inv();
@@ -72,6 +72,8 @@ ScalarVector selection_polynomial(const PublicParameters& pp,
     return coefficients;
 }
 
+// The coefficients are stored in increasing degree, including the public constant term.
+// Apply Horner's rule starting at the highest degree.
 ZnElement evaluate_polynomial(const ScalarVector& coefficients, const ZnElement& x) {
     ZnElement result = x.ring_ctx->get_zero();
     for (std::size_t i = coefficients.size(); i > 0; --i) {
@@ -143,17 +145,22 @@ Proof prove(const PublicParameters& pp,
             witness.secrets.size() == pp.threshold,
             "ACF witness length mismatch");
 
+    // Mark the selected positions before constructing q.
+    // Its n-k roots correspond to the complement of this set, independently of witness order.
     std::vector<bool> selected(pp.statement_count, false);
     for (const std::size_t index : witness.indices) {
         require(index < pp.statement_count, "ACF witness index out of range");
         require(!selected[index], "ACF witness indices must be distinct");
         selected[index] = true;
     }
+
+    // Each distinct root consumes one degree.
+    // Repeated witness indices would leave more than n-k positions to exclude.
     const ScalarVector coefficients = selection_polynomial(pp, selected);
     const std::size_t degree = pp.statement_count - pp.threshold;
     const ZnElement zero = pp.ring_ctx->get_zero();
 
-    // The commitment opens to y = (q_1, ..., q_{n-k}, b_1, ..., b_n, 0^k). 
+    // The commitment opens to y = (q_1, ..., q_{n-k}, b_1, ..., b_n, 0^k).
     // The constant q_0 = 1 is public.
     ScalarVector y(2 * pp.statement_count, zero);
     for (std::size_t i = 0; i < degree; ++i) {
@@ -165,7 +172,7 @@ Proof prove(const PublicParameters& pp,
         y[degree + index] = witness.secrets[i] * evaluate_polynomial(coefficients, x);
     }
 
-    // For a selected index j, b_{j+1} = q(j+1)*secrets[i]. 
+    // For a selected index j, b_{j+1} = q(j+1)*secrets[i].
     // At the remaining indices both q(j+1) and b_{j+1} are zero.
     const ZnElement tau = pp.ring_ctx->gen_random();
     const amortized::PublicParameters amortized_pp = amortized_parameters(pp);
@@ -199,7 +206,7 @@ bool verify(const PublicParameters& pp,
         return false;
     }
 
-    // The public points and the degree bound determine the homomorphisms. 
+    // The public points and the degree bound determine the homomorphisms.
     // The verifier needs neither q nor its roots.
     const amortized::PublicParameters amortized_pp = amortized_parameters(pp);
     const amortized::Statement amortized_statement{proof.p, statement.points};

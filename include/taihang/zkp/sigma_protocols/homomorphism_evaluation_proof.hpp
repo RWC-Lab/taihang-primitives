@@ -2,14 +2,14 @@
  * @file      homomorphism_evaluation_proof.hpp
  * @brief     Compressed sigma protocol for homomorphism evaluation.
  *
- * Let P be a vector commitment and let F be the homomorphism 
- * defined by the public bases B. 
+ * Let P be a vector commitment and let F be the homomorphism
+ * defined by the public bases B.
  * The prover demonstrates knowledge of a and r satisfying
  *
  *   P = sum_i G_i * a_i + u * r,
  *   Q = F(a) = sum_i B_i * a_i.
  *
- * The two equations use the same response vector. 
+ * The two equations use the same response vector.
  * A proof of equality of multi-exponentiations reduces that vector to one scalar.
  *****************************************************************************/
 
@@ -43,6 +43,7 @@ struct PublicParameters {
 struct Statement {
     ECPoint p;
     ECPoint q;
+    /// The i-th base multiplies a_i in Q. The same a_i multiplies vector_g[i] in P.
     std::vector<ECPoint> bases;
 };
 
@@ -64,7 +65,7 @@ struct Proof {
     bool operator!=(const Proof& other) const { return !(*this == other); }
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note Initialize the commitments, blinding response, 
+     * @note Initialize the commitments, blinding response,
      * and embedded equality proof before reading.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -75,7 +76,7 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
 
 /**
  * @brief Set up the argument with the commitment bases of a parent protocol.
- * @note The caller supplies independent generators for the unpadded coordinates 
+ * @note The caller supplies independent generators for the unpadded coordinates
  * and a nonidentity blinding base.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
@@ -86,8 +87,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 /**
  * @brief Prove that the vector committed in P is a preimage of Q.
  *
- * The prover commits to a random vector alpha under both bases. 
- * For challenge e the two responses are z = alpha + e*a and f = beta + e*r. 
+ * The prover commits to a random vector alpha under both bases.
+ * For challenge e the two responses are z = alpha + e*a and f = beta + e*r.
  * The equality proof establishes both representations of z.
  *
  * @param context Optional associated data that must also be supplied to verify().

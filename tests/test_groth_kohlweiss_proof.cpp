@@ -79,6 +79,9 @@ TEST_F(GrothKohlweissProofTest, ProvesAnOpeningToZeroAtEveryIndex) {
 }
 
 TEST_F(GrothKohlweissProofTest, AcceptsTheIdentityWithAZeroOpening) {
+    // A zero blinding factor is allowed.
+    // The selected commitment g*0 is the identity,
+    // while the other commitments are unchanged.
     const gk::Witness opening{witness.index, pp.ring_ctx->get_zero()};
     statement.commitments[opening.index] = pp.group_ctx->get_infinity();
     EXPECT_TRUE(gk::verify(pp, statement, gk::prove(pp, statement, opening)));
@@ -140,6 +143,8 @@ TEST_F(GrothKohlweissProofTest, RoundTripsAndRejectsInvalidProofEncoding) {
     stream << proof;
     const std::string bytes = stream.str();
     const std::size_t m = pp.index_g.size();
+    // The points are B, A, C, D and m corrections.
+    // The scalars are m bit responses, two blinding responses and the final opening z.
     EXPECT_EQ(bytes.size(), (m + 4) * pp.group_ctx->get_point_byte_len() +
                                (m + 3) * pp.ring_ctx->element_byte_len + sizeof(std::uint64_t));
 

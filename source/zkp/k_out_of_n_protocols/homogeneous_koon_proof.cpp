@@ -7,8 +7,6 @@
 
 #include <openssl/obj_mac.h>
 
-#include <cstdint>
-#include <ios>
 #include <istream>
 #include <limits>
 #include <locale>
@@ -80,6 +78,7 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                 g.group_ctx == group_ctx.get() && h.group_ctx == group_ctx.get() &&
                 !g.is_at_infinity() && !h.is_at_infinity() && g != h,
             "invalid homogeneous Koon bases");
+    // With n = 2^m every m-bit string corresponds to exactly one public commitment.
     require(statement_count >= 2 && is_pow2(statement_count) &&
             statement_count <= (std::numeric_limits<std::size_t>::max() - 3) / 2,
             "homogeneous Koon statement count must be a power of two at least two");
@@ -101,6 +100,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     pp.u = derive_generator("taihang/groth-kohlweiss/base-u", *pp.group_ctx);
     pp.inner_product_u = derive_generator(
         "taihang/groth-kohlweiss/inner-product-u", *pp.group_ctx);
+    // The two commitments have different lengths.
+    // P uses n pairs of generators and B uses k consecutive blocks of m generators.
     pp.vector_g = std::vector<ECPoint>(statement_count, ECPoint(pp.group_ctx));
     pp.vector_h = std::vector<ECPoint>(statement_count, ECPoint(pp.group_ctx));
     pp.index_g = std::vector<ECPoint>(threshold * bits, ECPoint(pp.group_ctx));
@@ -119,6 +120,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 
 namespace detail {
 
+// The bit responses have length k*m, but each correction list has only m points.
+// The contributions of the k indices have already been added.
 SelectionProof initialize(const PublicParameters& pp) {
     const ECPoint point(pp.group_ctx);
     const ZnElement scalar(pp.ring_ctx);
@@ -131,38 +134,15 @@ SelectionProof initialize(const PublicParameters& pp) {
 
 std::ostream& write_commitments(std::ostream& os, const SelectionProof& proof) {
     os << proof.b << proof.p << proof.linear_binary;
-    const std::uint64_t count = static_cast<std::uint64_t>(proof.c_c.size());
-    os.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    for (const ECPoint& point : proof.c_c) {
-        os << point;
-    }
-    for (const ECPoint& point : proof.c_p) {
-        os << point;
-    }
-    return os;
+    return nizk::multi_exponentiation::detail::write_point_vectors(os, {proof.c_c, proof.c_p});
 }
 
 std::istream& read_commitments(std::istream& is, SelectionProof& proof) {
-    is >> proof.b >> proof.p;
-    if (is) {
-        is >> proof.linear_binary;
-    }
-    std::uint64_t count = 0;
-    if (!is.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+    if (!(is >> proof.b >> proof.p >> proof.linear_binary)) {
         return is;
     }
-    if (count != proof.c_c.size() || count != proof.c_p.size()) {
-        is.setstate(std::ios::failbit);
-        return is;
-    }
-    for (std::vector<ECPoint>* points : {&proof.c_c, &proof.c_p}) {
-        for (ECPoint& point : *points) {
-            if (!(is >> point)) {
-                return is;
-            }
-        }
-    }
-    return is;
+    // Both lists contain one correction term per degree below m.
+    return nizk::multi_exponentiation::detail::read_point_vectors(is, {proof.c_c, proof.c_p});
 }
 
 bool valid(const PublicParameters& pp,
@@ -190,7 +170,7 @@ ProverState commit(const PublicParameters& pp,
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
 
-    // B commits to the k binary indices, each represented by m bits in little-endian order. 
+    // B commits to the k binary indices, each represented by m bits in little-endian order.
     // P commits to s and s - 1^n, where s_j counts the occurrences of j among the indices.
     ScalarVector bits(pp.index_g.size(), zero);
     ScalarVector selection(pp.statement_count, zero);
@@ -208,7 +188,7 @@ ProverState commit(const PublicParameters& pp,
         }
     }
 
-    // Equation (9) ties these counts to the indices committed in B. 
+    // Equation (9) ties these counts to the indices committed in B.
     // The bit proof for P excludes counts greater than one.
     const ZnElement r_b = pp.ring_ctx->gen_random();
     const ZnElement r_p = pp.ring_ctx->gen_random();
@@ -224,6 +204,8 @@ ProverState commit(const PublicParameters& pp,
             {std::move(selection), std::move(complement), r_p}, {}, {}, {}};
 }
 
+// This is the common prefix for Figures 4 and 5.
+// The range proof also commits to the bit decompositions before deriving the weights.
 void append_first(std::ostream& out,
                   const PublicParameters& pp,
                   const Statement& statement,
@@ -245,8 +227,8 @@ void correct(const PublicParameters& pp,
              SelectionProof& proof,
              bool mask_values) {
     const ZnElement zero = pp.ring_ctx->get_zero();
-    // Equation (7) defines p_{i,j}(X) from the m bits of l_i. 
-    // Accumulate the coefficients for one index at a time. 
+    // Equation (7) defines p_{i,j}(X) from the m bits of l_i.
+    // Accumulate the coefficients for one index at a time.
     // Equation (8) uses the weighted sums and Equation (9) uses the unweighted sums.
     const auto m = pp.index_bits;
     const std::span<const ZnElement> bits = state.indices.a;
@@ -264,7 +246,7 @@ void correct(const PublicParameters& pp,
         }
     }
 
-    // Each C_c[d] commits to the coefficient of X^d in sum_{i,j} w_i*p_{i,j}(X)*C_j. 
+    // Each C_c[d] commits to the coefficient of X^d in sum_{i,j} w_i*p_{i,j}(X)*C_j.
     // Figure 5 omits the random multiple of h so the value term can enter the range equation.
     state.rho = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
     state.alpha = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
@@ -272,7 +254,7 @@ void correct(const PublicParameters& pp,
         state.beta = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
     }
 
-    // Adding sum_j H_j to P gives a commitment to s under G_j + H_j. 
+    // Adding sum_j H_j to P gives a commitment to s under G_j + H_j.
     // The correction terms C_p[d] use the same coefficients without the weights w_i.
     std::vector<ECPoint> selection_bases(pp.statement_count, ECPoint(pp.group_ctx));
     for (std::size_t j = 0; j < pp.statement_count; ++j) {
@@ -326,7 +308,7 @@ ZnElement respond(const PublicParameters& pp,
         }
     }
 
-    // The logarithmic bit proof for P takes the transcript through x as associated data. 
+    // The logarithmic bit proof for P takes the transcript through x as associated data.
     // Its witness is the indication bit vector s.
     proof.logarithmic_binary = logarithmic_binary::prove(
         logarithmic_parameters(pp), {proof.p}, state.incidence, context);
@@ -348,7 +330,8 @@ bool verify_and_aggregate(const PublicParameters& pp,
         return false;
     }
 
-    // Reuse the partial products in Equation (7) to evaluate all n polynomials for a given i in O(n) field operations.
+    // Reuse the partial products in Equation (7)
+    // to evaluate all n polynomials for a given i in O(n) field operations.
     const auto zero = pp.ring_ctx->get_zero();
     const auto m = pp.index_bits;
     const std::span<const ZnElement> responses = proof.linear_binary.f;
@@ -395,14 +378,14 @@ bool verify_and_aggregate(const PublicParameters& pp,
         return false;
     }
 
-    // The preceding equation identifies the entries of s with the multiplicities of the indices. 
+    // The preceding equation identifies the entries of s with the multiplicities of the indices.
     // The bit proof now establishes distinctness.
     const logarithmic_binary::PublicParameters log_pp = logarithmic_parameters(pp);
     if (!logarithmic_binary::verify(log_pp, {proof.p}, proof.logarithmic_binary, context)) {
         return false;
     }
 
-    // Figure 4 checks the opening of this point directly. 
+    // Figure 4 checks the opening of this point directly.
     // Figure 5 divides both the point and its blinding factor by x^m.
     aggregate.scalars = std::move(weighted);
     for (const auto& point : statement.commitments) {
@@ -435,7 +418,7 @@ std::istream& operator>>(std::istream& is, Proof& proof) {
 
 namespace {
 
-// Figure 4 derives e from A, B, C, D, and P. 
+// Figure 4 derives e from A, B, C, D, and P.
 // The two lists of correction terms enter the transcript before x.
 ScalarVector first_round(std::ostringstream& out,
                          const PublicParameters& pp,
@@ -469,6 +452,9 @@ Proof prove(const PublicParameters& pp,
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     const ScalarVector weights = first_round(transcript, pp, statement, proof, context);
+
+    // For the proof of openings alone, blind both coefficients in the Pedersen commitment.
+    // The response therefore contains both z_g and z_h.
     detail::correct(pp, statement, weights, state, proof, true);
     const ZnElement x = final_round(transcript, pp, proof);
     proof.z_g = detail::respond(

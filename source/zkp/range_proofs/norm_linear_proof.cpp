@@ -17,6 +17,9 @@
 #include <string>
 #include <utility>
 
+#include <taihang/common/check.hpp>
+#include <taihang/common/config.hpp>
+
 namespace taihang::zkp::range_proofs::norm_linear {
 namespace {
 
@@ -30,8 +33,8 @@ struct Dimensions {
 };
 
 Dimensions final_dimensions(std::size_t n, std::size_t l) {
-    // Section 4.3 stops at strictly fewer than six scalars. The two
-    // vectors are padded independently before each even/odd split.
+    // Section 4.3 stops at strictly fewer than six scalars.
+    // The two vectors are padded independently before each even/odd split.
     std::size_t rounds = 0;
     while (n + l >= 6) {
         n = (n + 1) / 2;
@@ -42,7 +45,7 @@ Dimensions final_dimensions(std::size_t n, std::size_t l) {
 }
 
 bool valid_scalar(const ZnElement& x, const Zn* ring) {
-    return x.ring_ctx == ring && x.value.bn_ptr && x.value.is_non_negative() &&
+    return ring && x.ring_ctx == ring && x.value.bn_ptr && x.value.is_non_negative() &&
            x.value < ring->modulus;
 }
 
@@ -53,10 +56,12 @@ bool valid_scalars(const ScalarVector& v, const Zn* ring) {
 }
 
 bool valid_point(const ECPoint& p, const ECGroup* group) {
-    return p.group_ctx == group && p.pt_ptr && p.is_on_curve();
+    return group && p.group_ctx == group && p.pt_ptr && p.is_on_curve();
 }
 
-bool valid_parameters(const PublicParameters& pp) {
+// A range proof can use fewer values than the setup capacity.
+// Check the active prefix of G and the entire linear basis H.
+bool valid_parameters(const PublicParameters& pp, std::size_t norm_length) {
     const auto* group = pp.group_ctx.get();
     const auto generator = [group](const ECPoint& point) {
         return valid_point(point, group) && !point.is_at_infinity();
@@ -64,16 +69,22 @@ bool valid_parameters(const PublicParameters& pp) {
     return group && pp.ring_ctx && pp.ring_ctx->element_byte_len == 32 &&
            pp.curve_id == NID_X9_62_prime256v1 &&
            pp.curve_id == group->curve_id && pp.ring_ctx->modulus == group->order &&
-           !pp.vector_g.empty() && !pp.vector_h.empty() && generator(pp.u) &&
-           std::all_of(pp.vector_g.begin(), pp.vector_g.end(), generator) &&
+           norm_length && norm_length <= pp.vector_g.size() &&
+           !pp.vector_h.empty() && generator(pp.u) &&
+           std::all_of(pp.vector_g.data(), pp.vector_g.data() + norm_length, generator) &&
            std::all_of(pp.vector_h.begin(), pp.vector_h.end(), generator);
 }
 
-bool valid_statement(const PublicParameters& pp, const Statement& statement) {
+bool valid_inputs(const PublicParameters& pp, std::size_t norm_length,
+                  const ScalarVector& c, const ZnElement& rho) {
     const auto* ring = pp.ring_ctx.get();
-    return valid_parameters(pp) && valid_point(statement.commitment, pp.group_ctx.get()) &&
-           statement.c.size() == pp.vector_h.size() && valid_scalars(statement.c, ring) &&
-           valid_scalar(statement.rho, ring) && !statement.rho.value.is_zero();
+    return c.size() == pp.vector_h.size() && valid_scalar(rho, ring) &&
+           !rho.value.is_zero() && valid_scalars(c, ring) && valid_parameters(pp, norm_length);
+}
+
+bool valid_statement(const PublicParameters& pp, const Statement& statement) {
+    return valid_point(statement.commitment, pp.group_ctx.get()) &&
+           valid_inputs(pp, pp.vector_g.size(), statement.c, statement.rho);
 }
 
 bool valid_proof(const PublicParameters& pp, std::size_t n, const Proof& proof) {
@@ -92,21 +103,56 @@ bool valid_proof(const PublicParameters& pp, std::size_t n, const Proof& proof) 
            valid_scalars(proof.n, pp.ring_ctx.get());
 }
 
+// The encoding has no length fields.
+// The caller supplies both dimensions and the contexts for all round commitments and final scalars.
+bool initialized(const Proof& proof) {
+    if (proof.x.size() != proof.r.size() || proof.l.empty() || proof.n.empty() ||
+        proof.l.size() + proof.n.size() >= 6) {
+        return false;
+    }
+    const auto* ring = proof.l.front().ring_ctx;
+    const auto scalar = [ring](const ZnElement& x) {
+        return ring && x.ring_ctx == ring && x.value.bn_ptr;
+    };
+    if (!std::all_of(proof.l.begin(), proof.l.end(), scalar) ||
+        !std::all_of(proof.n.begin(), proof.n.end(), scalar)) {
+        return false;
+    }
+    if (proof.x.empty()) {
+        return true;
+    }
+    const auto* group = proof.x.front().group_ctx;
+    const auto point = [group](const ECPoint& p) {
+        return p.group_ctx == group && p.pt_ptr;
+    };
+    return group && group->order == ring->modulus &&
+           std::all_of(proof.x.begin(), proof.x.end(), point) &&
+           std::all_of(proof.r.begin(), proof.r.end(), point);
+}
+
 ECPoint derive_generator(const std::string& label, const ECGroup& group) {
     static const std::string kDst = "TAIHANG-NORM-LINEAR-V01-P256_XMD:SHA-256_SSWU_RO_";
     return hash_to_curve_standard("taihang/norm-linear/" + label, kDst, group);
 }
 
+// For a standalone proof, bind the public linear form and norm weight to the statement
+// before the first pair (X, R).
 std::string statement_context(const PublicParameters& pp, const Statement& statement,
                               std::string_view context) {
     std::ostringstream input;
     input.imbue(std::locale::classic());
     input << "taihang/norm-linear/v1/P-256/" << pp.vector_g.size() << '/'
           << pp.vector_h.size() << '/' << context.size() << '/' << context << pp.u;
-    for (const auto& g : pp.vector_g) input << g;
-    for (const auto& h : pp.vector_h) input << h;
+    for (const auto& g : pp.vector_g) {
+        input << g;
+    }
+    for (const auto& h : pp.vector_h) {
+        input << h;
+    }
     input << statement.commitment << statement.rho;
-    for (const auto& x : statement.c) input << x;
+    for (const auto& x : statement.c) {
+        input << x;
+    }
     return input.str();
 }
 
@@ -115,7 +161,9 @@ void fold(ScalarVector& v, const ZnElement& even, const ZnElement& odd) {
     const auto length = v.size();
     for (std::size_t i = 0; i < length; i += 2) {
         ZnElement next = even * v[i];
-        if (i + 1 < length) next += odd * v[i + 1];
+        if (i + 1 < length) {
+            next += odd * v[i + 1];
+        }
         v[i / 2] = std::move(next);
     }
     v.resize((length + 1) / 2);
@@ -123,8 +171,9 @@ void fold(ScalarVector& v, const ZnElement& even, const ZnElement& odd) {
 
 /**
  * After k rounds, the i-th reduced base is the sum of the original bases
- * with indices i*2^k + j weighted by w[j]. The first challenge corresponds
- * to the least significant bit of j. Append one factor for the next bit.
+ * with indices i*2^k + j weighted by w[j].
+ * The first challenge corresponds to the least significant bit of j.
+ * Append one factor for the next bit.
  */
 void extend(ScalarVector& w, const ZnElement& even, const ZnElement& odd) {
     const auto length = w.size();
@@ -136,8 +185,8 @@ void extend(ScalarVector& w, const ZnElement& even, const ZnElement& odd) {
 }
 
 /**
- * Apply the pending generator folds inside the MSM for X or R. Combining
- * three rounds at a time shares the doublings in each eight-term MSM.
+ * Apply the pending generator folds inside the MSM for X or R.
+ * Combining three rounds at a time shares the doublings in each eight-term MSM.
  */
 struct Basis {
     const PointVector& original;
@@ -149,6 +198,8 @@ struct Basis {
 
     void append(std::vector<const ECPoint*>& bases, ScalarVector& scalars,
                 const ScalarVector& coefficients, bool odd_only) const {
+        // Expand coefficient j on the block of bases represented by the j-th folded generator.
+        // R uses only the odd generators.
         const auto width = weights.size();
         for (std::size_t j = odd_only ? 1 : 0; j < coefficients.size(); j += odd_only ? 2 : 1) {
             for (std::size_t i = j * width; i < std::min(length, (j + 1) * width); ++i) {
@@ -161,8 +212,12 @@ struct Basis {
 
     void reduce(const ZnElement& even, const ZnElement& odd) {
         extend(weights, even, odd);
-        if (weights.size() < 8) return;
+        if (weights.size() < 8) {
+            return;
+        }
 
+        // Combine each block into one point.
+        // In the last block the missing coordinates have coefficient zero.
         const auto width = weights.size();
         const auto next_length = (length + width - 1) / width;
         PointVector next(next_length, ECPoint(original.front().group_ctx));
@@ -170,7 +225,9 @@ struct Basis {
         for (std::size_t j = 0; j < next_length; ++j) {
             const auto count = std::min(width, length - width * j);
             std::vector<const ECPoint*> bases(count);
-            for (std::size_t i = 0; i < count; ++i) bases[i] = &points()[j * width + i];
+            for (std::size_t i = 0; i < count; ++i) {
+                bases[i] = &points()[j * width + i];
+            }
             if (count == width) {
                 next[j] = ec_point_msm(bases, weights);
             } else {
@@ -178,6 +235,9 @@ struct Basis {
                 next[j] = ec_point_msm(bases, tail);
             }
         }
+
+        // The new points already include all pending factors.
+        // Start the next block with unit weight.
         reduced = std::move(next);
         length = next_length;
         weights = {even.ring_ctx->get_one()};
@@ -206,6 +266,9 @@ std::pair<ECPoint, ECPoint> round_commitments(
         square += weighted * n[i];
         weight *= next_mu;
     }
+
+    // In (rho^(-1)*n_even + gamma*n_odd)^2 the mixed term occurs twice.
+    // For <c_even + gamma*c_odd, l_even + gamma*l_odd> each cross term occurs once.
     cross += cross;
     for (std::size_t i = 1; i < l.size(); i += 2) {
         x_l[i - 1] = l[i];
@@ -222,6 +285,8 @@ std::pair<ECPoint, ECPoint> round_commitments(
     h.append(bases, scalars, x_l, false);
     auto x = ec_point_msm(bases, scalars);
 
+    // R contains the odd terms of C.
+    // Replacing their coefficient 1 by gamma^2 gives the correction (gamma^2 - 1)*R.
     bases.resize(1);
     scalars.resize(1);
     scalars[0] = square;
@@ -249,8 +314,8 @@ PublicParameters detail::setup(const std::shared_ptr<ECGroup>& group,
     PublicParameters pp{group->curve_id, group, ring, u, {}, {h0}};
     pp.vector_g.reserve(norm_length);
     pp.vector_h.reserve(linear_length);
-    // Caller-supplied Pedersen bases must be distinct from all derived
-    // generators, including their negatives.
+    // Caller-supplied Pedersen bases must be distinct from all derived generators,
+    // including their negatives.
     const auto negative_u = -u;
     const auto negative_h0 = -h0;
     const auto generator = [&](const std::string& label) {
@@ -270,7 +335,9 @@ PublicParameters detail::setup(const std::shared_ptr<ECGroup>& group,
     return pp;
 }
 
-PublicParameters setup(int curve_id, std::size_t norm_length, std::size_t linear_length) {
+PublicParameters setup(int curve_id,
+                       std::size_t norm_length,
+                       std::size_t linear_length) {
     if (curve_id != NID_X9_62_prime256v1) {
         throw std::invalid_argument("norm linear argument requires P-256");
     }
@@ -322,10 +389,15 @@ std::istream& detail::read_point(std::istream& is, ECPoint& point) {
     }
     std::vector<std::uint8_t> bytes(point.group_ctx->get_point_byte_len());
     const auto size = static_cast<std::streamsize>(bytes.size());
-    if (!is.read(reinterpret_cast<char*>(bytes.data()), size)) return is;
+    if (!is.read(reinterpret_cast<char*>(bytes.data()), size)) {
+        return is;
+    }
+    // Require the canonical point encoding used in the transcript.
     try {
         point.from_bytes(bytes.data());
-        if (point.to_bytes() != bytes) is.setstate(std::ios::failbit);
+        if (point.to_bytes() != bytes) {
+            is.setstate(std::ios::failbit);
+        }
     } catch (const CryptoException&) {
         is.setstate(std::ios::failbit);
     }
@@ -333,49 +405,54 @@ std::istream& detail::read_point(std::istream& is, ECPoint& point) {
 }
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
-    if (proof.x.size() != proof.r.size() || proof.l.empty() || proof.n.empty()) {
+    if (!initialized(proof) || !valid_scalars(proof.l, proof.l.front().ring_ctx) ||
+        !valid_scalars(proof.n, proof.n.front().ring_ctx)) {
         os.setstate(std::ios::failbit);
         return os;
     }
     for (std::size_t i = 0; i < proof.x.size(); ++i) {
         os << proof.x[i] << proof.r[i];
     }
-    for (const auto* v : {&proof.l, &proof.n}) {
-        for (const auto& x : *v) {
-            if (!x.ring_ctx || !valid_scalar(x, x.ring_ctx)) {
-                os.setstate(std::ios::failbit);
-                return os;
-            }
-            os << x;
-        }
+    for (const auto& x : proof.l) {
+        os << x;
+    }
+    for (const auto& x : proof.n) {
+        os << x;
     }
     return os;
 }
 
 std::istream& operator>>(std::istream& is, Proof& proof) {
-    if (proof.x.size() != proof.r.size() || proof.l.empty() || proof.n.empty()) {
+    if (!initialized(proof)) {
         is.setstate(std::ios::failbit);
         return is;
     }
-    for (std::size_t i = 0; is && i < proof.x.size(); ++i) {
-        if (!detail::read_point(is, proof.x[i]) || !detail::read_point(is, proof.r[i])) return is;
-    }
-    for (auto* v : {&proof.l, &proof.n}) {
-        for (auto& x : *v) {
-            if (!x.ring_ctx) is.setstate(std::ios::failbit);
-            if (!is || !(is >> x)) return is;
+
+    // Read each pair (X_i, R_i) in transcript order, then the linear and norm openings.
+    // Keep the original proof if any component is missing.
+    auto decoded = proof;
+    for (std::size_t i = 0; i < decoded.x.size(); ++i) {
+        if (!detail::read_point(is, decoded.x[i]) || !detail::read_point(is, decoded.r[i])) {
+            return is;
         }
     }
+    for (auto* values : {&decoded.l, &decoded.n}) {
+        for (auto& x : *values) {
+            if (!(is >> x)) {
+                return is;
+            }
+        }
+    }
+    proof = std::move(decoded);
     return is;
 }
 
 Proof detail::prove_embedded(const PublicParameters& pp,
                              const ScalarVector& c, const ZnElement& rho,
                              Witness witness, std::string_view parent_context) {
-    if (witness.n.empty() || witness.n.size() > pp.vector_g.size() ||
-        witness.l.empty() || witness.l.size() != pp.vector_h.size() ||
-        c.size() != witness.l.size() || !pp.ring_ctx || !valid_scalar(rho, pp.ring_ctx.get()) ||
-        rho.value.is_zero()) {
+    if (witness.l.size() != c.size() || !valid_inputs(pp, witness.n.size(), c, rho) ||
+        !valid_scalars(witness.l, pp.ring_ctx.get()) ||
+        !valid_scalars(witness.n, pp.ring_ctx.get())) {
         throw std::invalid_argument("invalid norm linear opening");
     }
 
@@ -389,6 +466,7 @@ Proof detail::prove_embedded(const PublicParameters& pp,
     auto inverse = rho.inv();
     Proof proof = detail::initialize_proof(pp, witness.n.size());
 
+    // When the two vectors already fit in the final response, no X, R or gamma is needed.
     for (std::size_t i = 0; i < proof.x.size(); ++i) {
         auto [x, r] = round_commitments(pp.u, g, h, witness, coefficients, root, inverse);
         transcript << x << r;
@@ -396,10 +474,14 @@ Proof detail::prove_embedded(const PublicParameters& pp,
         proof.r[i] = std::move(r);
         const auto gamma = challenge(transcript, *pp.ring_ctx, "gamma");
 
-        // G' = rho*G_even + gamma*G_odd. Its opening uses the inverse
-        // factor on n_even. The linear coordinates have unit weight.
+        // G' = rho*G_even + gamma*G_odd.
+        // Its opening uses the inverse factor on n_even.
+        // The linear coordinates have unit weight.
         fold(witness.n, inverse, gamma);
         fold(witness.l, one, gamma);
+
+        // Only the next pair (X, R) needs the reduced bases and coefficients.
+        // Squaring rho changes the norm weight from mu to mu^2.
         if (i + 1 < proof.x.size()) {
             fold(coefficients, one, gamma);
             g.reduce(root, gamma);
@@ -418,9 +500,12 @@ bool detail::verify_embedded(const PublicParameters& pp,
                              const ZnElement& p_s, const ScalarVector& p_n,
                              std::vector<const ECPoint*> points, ScalarVector scalars,
                              const Proof& proof, std::string_view parent_context) {
-    if (p_n.empty() || p_n.size() > pp.vector_g.size() || c.empty() ||
-        c.size() != pp.vector_h.size() || points.size() != scalars.size() ||
-        !valid_proof(pp, p_n.size(), proof)) {
+    const auto* ring = pp.ring_ctx.get();
+    if (points.size() != scalars.size() || !valid_inputs(pp, p_n.size(), c, rho) ||
+        !valid_scalar(p_s, ring) || !valid_scalars(p_n, ring) || !valid_scalars(scalars, ring) ||
+        !std::all_of(points.begin(), points.end(), [&](const ECPoint* point) {
+            return point && valid_point(*point, pp.group_ctx.get());
+        }) || !valid_proof(pp, p_n.size(), proof)) {
         return false;
     }
 
@@ -432,8 +517,8 @@ bool detail::verify_embedded(const PublicParameters& pp,
     points.reserve(points.size() + 2 * proof.x.size() + c.size() + p_n.size() + 1);
     scalars.reserve(points.capacity());
 
-    // Each fold adds gamma*X + (gamma^2 - 1)*R to C. Expand the
-    // generator coefficients on the original basis as in Eq. (26).
+    // Each fold adds gamma*X + (gamma^2 - 1)*R to C.
+    // Expand the generator coefficients on the original basis as in Eq. (26).
     for (std::size_t i = 0; i < proof.x.size(); ++i) {
         transcript << proof.x[i] << proof.r[i];
         const auto gamma = challenge(transcript, *pp.ring_ctx, "gamma");
@@ -446,8 +531,9 @@ bool detail::verify_embedded(const PublicParameters& pp,
         root *= root;
     }
 
-    // Subtract the opening of the final commitment. The folded linear
-    // term uses the same factors as H. The final weight is root^2.
+    // Subtract the opening of the final commitment.
+    // The folded linear term uses the same factors as H.
+    // The final weight is root^2.
     const auto width = g_weights.size();
     const auto mu = root * root;
     auto weight = mu;
@@ -456,12 +542,18 @@ bool detail::verify_embedded(const PublicParameters& pp,
         sigma += weight * x * x;
         weight *= mu;
     }
+
+    // The quotient i / width selects the final scalar.
+    // The remainder selects the product of folding factors for the original generator at i.
     for (std::size_t i = 0; i < c.size(); ++i) {
         const auto x = proof.l[i / width] * h_weights[i % width];
         sigma += c[i] * x;
         points.push_back(&pp.vector_h[i]);
         scalars.push_back(-x);
     }
+
+    // Include the public offset p_n on G and p_s on u.
+    // This also accounts for P(tau) when the argument is used in Bulletproofs++.
     for (std::size_t i = 0; i < p_n.size(); ++i) {
         points.push_back(&pp.vector_g[i]);
         scalars.push_back(p_n[i] - proof.n[i / width] * g_weights[i % width]);
@@ -488,7 +580,9 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    if (!valid_statement(pp, statement)) return false;
+    if (!valid_statement(pp, statement)) {
+        return false;
+    }
     const auto zero = pp.ring_ctx->get_zero();
     return detail::verify_embedded(pp, statement.c, statement.rho, zero,
                                    ScalarVector(pp.vector_g.size(), zero),

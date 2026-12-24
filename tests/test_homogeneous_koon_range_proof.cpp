@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 #include <taihang/zkp/k_out_of_n_protocols/homogeneous_koon_range_proof.hpp>
@@ -16,6 +17,8 @@ namespace range = taihang::zkp::range_proofs::aggregate_range;
 
 class HomogeneousKoonRangeProofTest : public ::testing::Test {
 protected:
+    // Use both endpoints of the eight-bit interval at nonconsecutive positions.
+    // Three selected values require padding in the ordinary Bulletproof.
     HomogeneousKoonRangeProofTest()
         : pp(protocol::setup(NID_X9_62_prime256v1, 8, 3, 8)),
           witness{{7, 0, 3}, {ZnElement(pp.subset.ring_ctx, BigInt(uint64_t{0})),
@@ -81,6 +84,8 @@ TEST_F(HomogeneousKoonRangeProofTest, BindsContextAndPublicStatement) {
 TEST_F(HomogeneousKoonRangeProofTest, RejectsSplicingAndBridgeTampering) {
     const protocol::Proof first = protocol::prove(pp, statement, witness);
     const protocol::Proof second = protocol::prove(pp, statement, witness);
+    // The two range proofs bound the same values
+    // but use different selection commitments in their transcripts.
     protocol::Proof proof = first;
     proof.range = second.range;
     EXPECT_FALSE(protocol::verify(pp, statement, proof));
@@ -96,7 +101,7 @@ TEST_F(HomogeneousKoonRangeProofTest, PositiveRangeBindsBothIntervalsToOneSubset
     pp.interval = protocol::Interval::Positive;
     EXPECT_FALSE(protocol::verify(pp, statement, protocol::prove(pp, statement, witness)));
 
-    // At v = 1 the shifted value is zero. 
+    // At v = 1 the shifted value is zero.
     // Both range proofs refer to the same commitments with the same weights.
     witness.values.front() = pp.subset.ring_ctx->get_one();
     update_statement();
@@ -175,6 +180,9 @@ TEST_F(HomogeneousKoonRangeProofTest, RejectsEveryEmbeddedRangeResponseTampering
     const protocol::Proof valid = protocol::prove(pp, statement, witness, "embedded-range");
     ASSERT_TRUE(protocol::verify(pp, statement, valid, "embedded-range"));
     const ZnElement one = pp.subset.ring_ctx->get_one();
+
+    // The embedded argument has three scalar responses from the range polynomial
+    // and two from the final inner-product opening.
     for (std::size_t field = 0; field < 5; ++field) {
         protocol::Proof proof = valid;
         ZnElement* responses[] = {&proof.range.taux, &proof.range.mu, &proof.range.t,
@@ -206,6 +214,117 @@ TEST_F(HomogeneousKoonRangeProofTest, RejectsSelectorSplicingWithEmbeddedRange) 
     proof = first;
     proof.range.s = proof.range.s + pp.subset.h;
     EXPECT_FALSE(protocol::verify(pp, statement, proof, "parent-binding"));
+}
+
+TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusSelectsUnorderedValues) {
+    // The witness lists positions 7, 0, 3. Their weights are 1, z, z^2 in this order,
+    // independently of the public indices.
+    const auto& sp = pp.subset;
+    const auto params = protocol::setup_bp_plus_plus(
+        sp.group_ctx, sp.ring_ctx, sp.g, sp.h, 8, 3, 8);
+    const auto proof = protocol::prove(params, statement, witness, "subset");
+    EXPECT_TRUE(protocol::verify(params, statement, proof, "subset"));
+    EXPECT_FALSE(protocol::verify(params, statement, proof, "other"));
+    auto decoded = protocol::initialize_proof(params);
+    std::stringstream wire;
+    ASSERT_TRUE((wire << proof) && (wire >> decoded));
+    EXPECT_EQ(decoded, proof);
+    EXPECT_EQ(wire.peek(), std::char_traits<char>::eof());
+    std::istringstream truncated(wire.str().substr(0, wire.view().size() - 1));
+    EXPECT_FALSE(truncated >> decoded);
+
+    auto changed = protocol::prove(params, statement, witness, "subset");
+    changed.range = proof.range;
+    EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    changed = proof;
+    changed.range.c_l = changed.range.c_l + sp.h;
+    EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    changed = proof;
+    changed.subset.z_p += sp.ring_ctx->get_one();
+    EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    std::swap(statement.commitments[0], statement.commitments[7]);
+    EXPECT_FALSE(protocol::verify(params, statement, proof, "subset"));
+}
+
+TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusProvesBothBoundsTogether) {
+    const auto& sp = pp.subset;
+    const auto positive = protocol::setup_bp_plus_plus(
+        sp.group_ctx, sp.ring_ctx, sp.g, sp.h, 8, 3, 8, protocol::Interval::Positive);
+    EXPECT_THROW(protocol::prove(positive, statement, witness), std::invalid_argument);
+
+    // Replacing the first value by one gives a valid zero in the shifted row.
+    witness.values[0] = sp.ring_ctx->get_one();
+    update_statement();
+    const auto proof = protocol::prove(positive, statement, witness);
+    EXPECT_TRUE(protocol::verify(positive, statement, proof));
+    const auto nonnegative = protocol::setup_bp_plus_plus(
+        sp.group_ctx, sp.ring_ctx, sp.g, sp.h, 8, 3, 8);
+    EXPECT_FALSE(protocol::verify(nonnegative, statement, proof));
+
+    // Change only the opening first.
+    // Then recompute the public commitment for 256
+    // so that the last check concerns the upper bound alone.
+    witness.randomness[2] += sp.ring_ctx->get_one();
+    EXPECT_FALSE(protocol::verify(
+        positive, statement, protocol::prove(positive, statement, witness)));
+    witness.values[2] += sp.ring_ctx->get_one();
+    update_statement();
+    EXPECT_THROW(protocol::prove(positive, statement, witness), std::invalid_argument);
+}
+
+TEST(HomogeneousKoonRangeProofStandaloneTest, BulletproofsPlusPlusThresholdExtremes) {
+    for (const auto k : {1U, 2U}) {
+        const auto pp = protocol::setup_bp_plus_plus(NID_X9_62_prime256v1, 2, k, 4);
+        protocol::Witness witness;
+        protocol::Statement statement{pp.subset.vector_g};
+        for (std::size_t j = 0; j < k; ++j) {
+            witness.indices.push_back(j);
+            witness.values.push_back(pp.subset.ring_ctx->get_zero());
+            witness.randomness.push_back(pp.subset.ring_ctx->get_zero());
+            statement.commitments[j] = pp.subset.group_ctx->get_infinity();
+        }
+        EXPECT_TRUE(protocol::verify(pp, statement, protocol::prove(pp, statement, witness)));
+    }
+}
+
+TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusChecksArithmeticContexts) {
+    const auto& sp = pp.subset;
+    const auto bpp = protocol::setup_bp_plus_plus(sp.group_ctx, sp.ring_ctx, sp.g, sp.h, 8, 3, 8);
+    const auto proof = protocol::prove(bpp, statement, witness);
+    const auto other = protocol::setup_bp_plus_plus(NID_X9_62_prime256v1, 8, 3, 8);
+    auto mixed = proof;
+    mixed.subset.c_p.back() = other.subset.g;
+    EXPECT_FALSE(protocol::verify(bpp, statement, mixed));
+    mixed = proof;
+    mixed.subset.z_p = ZnElement(other.subset.ring_ctx, proof.subset.z_p.value);
+    EXPECT_FALSE(protocol::verify(bpp, statement, mixed));
+    witness.randomness[0] = ZnElement(other.subset.ring_ctx, witness.randomness[0].value);
+    EXPECT_THROW(protocol::prove(bpp, statement, witness), std::invalid_argument);
+    statement.commitments[0] = other.subset.h;
+    EXPECT_FALSE(protocol::verify(bpp, statement, proof));
+}
+
+TEST_F(HomogeneousKoonRangeProofTest, ChecksTheSelectionBasisAndEmbeddedProofs) {
+    const auto& sp = pp.subset;
+    const auto params = protocol::setup_bp_plus_plus(
+        sp.group_ctx, sp.ring_ctx, sp.g, sp.h, sp.statement_count, sp.threshold, 8);
+    const auto proof = protocol::prove(params, statement, witness);
+
+    auto invalid = params;
+    invalid.subset.index_g[0] = pp.subset.group_ctx->get_infinity();
+    EXPECT_FALSE(protocol::verify(invalid, statement, proof));
+    EXPECT_THROW(protocol::prove(invalid, statement, witness), std::invalid_argument);
+    invalid = params;
+    invalid.range.circuit.max_aggregation *= 2;
+    EXPECT_FALSE(protocol::verify(invalid, statement, proof));
+    EXPECT_THROW(protocol::initialize_proof(invalid), std::invalid_argument);
+
+    auto changed = proof;
+    changed.subset.logarithmic_binary.inner_product.b = ZnElement();
+    EXPECT_FALSE(protocol::verify(params, statement, changed));
+    auto original = protocol::prove(pp, statement, witness);
+    original.range.inner_product.a = ZnElement();
+    EXPECT_FALSE(protocol::verify(pp, statement, original));
 }
 
 } // namespace

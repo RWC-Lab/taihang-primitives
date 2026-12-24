@@ -23,6 +23,8 @@ using nizk::multi_exponentiation::detail::require;
 
 namespace evaluation = nizk::homomorphism_evaluation;
 
+// Each statement has a matrix of height output_length and width opening_length.
+// The proof commits to the n inputs, independently of the number of outputs.
 bool valid_shape(std::size_t n, std::size_t width, std::size_t height) {
     constexpr auto limit = std::numeric_limits<std::size_t>::max();
     return n > 0 && width > 0 && height > 0 && n <= (limit / 4) / width &&
@@ -46,6 +48,8 @@ bool valid_statement(const PublicParameters& pp, const Statement& statement) {
     return true;
 }
 
+// All n preimages are required. The indication vector is therefore public and equal to 1^n,
+// so the relation needs neither a selector commitment nor a weight proof.
 evaluation::Statement relation(const PublicParameters& pp,
                                const Statement& statement,
                                const ECPoint& p,
@@ -71,21 +75,25 @@ evaluation::Statement relation(const PublicParameters& pp,
     transcript = input.str();
     const auto rho = powers(n * pp.output_length,
         nonzero_challenge(transcript, *cp.ring_ctx));
+
+    // Leave the bases of the padding coordinates equal to the identity.
+    // They do not occur in any row of the original maps.
     const ECPoint zero = cp.group_ctx->get_infinity();
     evaluation::Statement result{p, zero, std::vector<ECPoint>(cp.vector_length, zero)};
     std::vector<const ECPoint*> outputs(rho.size());
     std::vector<const ECPoint*> column(pp.output_length);
     std::vector<ZnElement> weights(pp.output_length, cp.ring_ctx->get_zero());
     for (std::size_t j = 0; j < n; ++j) {
-        // Row q of F_j has coefficient rho^(q*n+j). 
+        // Row q of F_j has coefficient rho^(q*n+j).
         // For a twisted-ElGamal ciphertext these coefficients are rho^j and rho^(n+j).
         for (std::size_t q = 0; q < pp.output_length; ++q) {
             outputs[q * n + j] = &statement.outputs[j][q];
             weights[q] = rho[q * n + j];
         }
 
-        // The same input coordinate occurs in every output row of F_j. 
-        // Sum the weighted bases in that column to obtain its coefficient in the aggregate homomorphism.
+        // The same input coordinate occurs in every output row of F_j.
+        // Sum the weighted bases in that column to obtain its coefficient
+        // in the aggregate homomorphism.
         for (std::size_t a = 0; a < pp.opening_length; ++a) {
             for (std::size_t q = 0; q < pp.output_length; ++q) {
                 column[q] = &statement.bases[j][q * pp.opening_length + a];
@@ -118,6 +126,9 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     require(group_ctx && ring_ctx && ring_ctx->modulus == group_ctx->order &&
                 valid_shape(statement_count, opening_length, output_length),
             "invalid heterogeneous noon parameters");
+
+    // Only the commitment and the folding argument use the padded length.
+    // The statement still has precisely n maps.
     const std::size_t length = std::bit_ceil(statement_count * opening_length);
     std::vector<ECPoint> bases;
     bases.reserve(length);
@@ -150,8 +161,9 @@ Proof prove(const PublicParameters& pp,
             "heterogeneous noon dimension mismatch");
     const auto& cp = pp.commitment;
 
-    // Arrange the inputs by coordinate, with a[i*n+j] = x_j[i]. 
-    // Zero padding extends the vector to a power of two without changing the n public homomorphisms.
+    // Arrange the inputs by coordinate, with a[i*n+j] = x_j[i].
+    // Zero padding extends the vector to a power of two
+    // without changing the n public homomorphisms.
     std::vector<ZnElement> a(cp.vector_length, cp.ring_ctx->get_zero());
     for (std::size_t j = 0; j < pp.statement_count; ++j) {
         require(witness.openings[j].size() == pp.opening_length,
@@ -160,6 +172,9 @@ Proof prove(const PublicParameters& pp,
             a[i * pp.statement_count + j] = witness.openings[j][i];
         }
     }
+
+    // Commit to the entire vector before deriving rho.
+    // The same opening of P is used for the resulting single evaluation.
     const auto r = cp.ring_ctx->gen_random();
     const auto p = commit_vector(cp.vector_g, cp.u, a, r);
     std::string transcript(context);
