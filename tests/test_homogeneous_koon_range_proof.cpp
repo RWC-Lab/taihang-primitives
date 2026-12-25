@@ -229,6 +229,7 @@ TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusSelectsUnorderedValues
     std::stringstream wire;
     ASSERT_TRUE((wire << proof) && (wire >> decoded));
     EXPECT_EQ(decoded, proof);
+    EXPECT_TRUE(protocol::verify(params, statement, decoded, "subset"));
     EXPECT_EQ(wire.peek(), std::char_traits<char>::eof());
     std::istringstream truncated(wire.str().substr(0, wire.view().size() - 1));
     EXPECT_FALSE(truncated >> decoded);
@@ -242,6 +243,15 @@ TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusSelectsUnorderedValues
     changed = proof;
     changed.subset.z_p += sp.ring_ctx->get_one();
     EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    changed = proof;
+    changed.subset.c_c.front().add_inplace(sp.g);
+    EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    changed = proof;
+    changed.subset.linear_binary.f.front() += sp.ring_ctx->get_one();
+    EXPECT_FALSE(protocol::verify(params, statement, changed, "subset"));
+    auto other = statement;
+    other.commitments[1].add_inplace(sp.h);
+    EXPECT_FALSE(protocol::verify(params, other, proof, "subset"));
     std::swap(statement.commitments[0], statement.commitments[7]);
     EXPECT_FALSE(protocol::verify(params, statement, proof, "subset"));
 }
@@ -285,6 +295,30 @@ TEST(HomogeneousKoonRangeProofStandaloneTest, BulletproofsPlusPlusThresholdExtre
         }
         EXPECT_TRUE(protocol::verify(pp, statement, protocol::prove(pp, statement, witness)));
     }
+}
+
+TEST_F(HomogeneousKoonRangeProofTest, ChecksBothRangeProofsAndAllAggregateBases) {
+    const auto& sp = pp.subset;
+    const auto positive = protocol::setup(sp.group_ctx, sp.ring_ctx, sp.g, sp.h, 8, 3, 8,
+                                           protocol::Interval::Positive);
+    witness.values.front() = sp.ring_ctx->get_one();
+    update_statement();
+    const auto proof = protocol::prove(positive, statement, witness);
+    ASSERT_TRUE(protocol::verify(positive, statement, proof));
+    const auto other = protocol::setup(sp.curve_id, 8, 3, 8);
+    auto invalid = statement;
+    invalid.commitments.front() = other.subset.g;
+    EXPECT_FALSE(protocol::verify(positive, invalid, proof));
+
+    auto changed = proof;
+    changed.subset.c_c.back() = other.subset.h;
+    EXPECT_FALSE(protocol::verify(positive, statement, changed));
+    changed = proof;
+    changed.range.inner_product.left.back() = other.subset.g;
+    EXPECT_FALSE(protocol::verify(positive, statement, changed));
+    changed = proof;
+    changed.shifted->inner_product.right.back() = other.subset.g;
+    EXPECT_FALSE(protocol::verify(positive, statement, changed));
 }
 
 TEST_F(HomogeneousKoonRangeProofTest, BulletproofsPlusPlusChecksArithmeticContexts) {

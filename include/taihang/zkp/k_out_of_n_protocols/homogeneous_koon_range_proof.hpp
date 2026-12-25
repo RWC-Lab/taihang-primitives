@@ -169,7 +169,7 @@ BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
                       const Witness& witness,
                       std::string_view context = {});
 
-/** @brief Recover the weighted sum from the index polynomials and check both arguments. */
+/** @brief Check the index proofs and substitute the terms of V in the norm equation. */
 bool verify(const BPPlusPlusParameters& pp,
             const Statement& statement,
             const BPPlusPlusProof& proof,
@@ -255,6 +255,7 @@ void respond(const range::PublicParameters& pp,
 /**
  * @brief Check the range equations using the aggregate commitment divided by x_1^m.
  *
+ * The parent has validated the selection points and each range proof before deriving x_1.
  * For a positive interval the second equation includes the public shift -h*sum_i w_i.
  */
 bool verify(const range::PublicParameters& pp,

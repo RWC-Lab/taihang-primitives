@@ -136,6 +136,10 @@ bool Proof::operator==(const Proof& other) const {
 
 std::ostream& operator<<(std::ostream& os, const Proof& proof) {
     os << proof.a << proof.c << proof.d;
+    return detail::write_responses(os, proof);
+}
+
+std::ostream& detail::write_responses(std::ostream& os, const Proof& proof) {
     multi_exponentiation::detail::write_count(os, proof.f.size());
     for (const ZnElement& scalar : proof.f) {
         os << scalar;

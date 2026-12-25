@@ -131,6 +131,26 @@ Proof initialize_proof(const PublicParameters& pp,
                        std::size_t norm_length);
 
 /**
+ * @brief Derive successive challenges from an append-only transcript.
+ *
+ * Each digest includes the entire parent transcript. Keep the running hash
+ * between calls and finalize a copy for the current challenge.
+ */
+class Transcript {
+public:
+    Transcript(std::ostringstream& stream, const Zn& ring);
+    ~Transcript();
+
+    std::ostringstream& stream;
+    ZnElement challenge(std::string_view label, unsigned excluded_negatives = 0);
+
+private:
+    struct State;
+    const Zn& ring;
+    std::unique_ptr<State> state;
+};
+
+/**
  * @brief Derive and append a nonzero Fiat-Shamir challenge.
  *
  * Exclude -1, ..., -excluded_negatives when the reciprocal argument
@@ -169,6 +189,21 @@ bool verify_embedded(const PublicParameters& pp,
                      std::vector<ZnElement> scalars,
                      const Proof& proof,
                      std::string_view parent_context);
+
+/**
+ * @brief Check the same opening with the points already bound by a range proof.
+ * @pre The parent has checked curve membership of every input point before
+ *      deriving its challenges. All points remain fixed during verification.
+ */
+bool verify_with_checked_points(const PublicParameters& pp,
+                                const std::vector<ZnElement>& c,
+                                const ZnElement& rho,
+                                const ZnElement& p_s,
+                                const std::vector<ZnElement>& p_n,
+                                std::vector<const ECPoint*> points,
+                                std::vector<ZnElement> scalars,
+                                const Proof& proof,
+                                std::string_view parent_context);
 
 } // namespace detail
 } // namespace taihang::zkp::range_proofs::norm_linear

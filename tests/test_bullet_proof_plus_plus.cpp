@@ -392,6 +392,29 @@ TEST_F(BulletProofPlusPlusTest, ChecksEveryTruncationAndNoncanonicalEncoding) {
     EXPECT_EQ(proof, decoded);
 }
 
+TEST_F(BulletProofPlusPlusTest, FirstRoundMatchesTheFullCommitmentEquation) {
+    bpp::Proof proof;
+    const auto state = bpp::detail::prepare(pp, input.witness.values, proof);
+
+    // Include every coordinate of Eq. (22), even the zeros in the blinding
+    // vectors and the unused coordinates of the padded norm vector.
+    const auto commitment = [&](const bpp::detail::Opening& opening) {
+        auto point = pp.h * opening.r[0];
+        for (std::size_t j = 1; j < opening.r.size(); ++j) {
+            point.add_inplace(pp.norm.vector_h[j - 1] * opening.r[j]);
+        }
+        return point + ec_point_msm(pp.norm.vector_g, opening.n);
+    };
+    for (const auto i : {3U, 6U, 7U}) {
+        EXPECT_TRUE(state.left.r[i].value.is_zero());
+    }
+    for (const auto i : {4U, 7U}) {
+        EXPECT_TRUE(state.output.r[i].value.is_zero());
+    }
+    EXPECT_EQ(proof.c_l, commitment(state.left));
+    EXPECT_EQ(proof.c_o, commitment(state.output));
+}
+
 TEST_F(BulletProofPlusPlusTest, ChecksTheOpeningBeforeConsumingTheProverState) {
     bpp::Proof proof;
     auto state = bpp::detail::prepare(pp, input.witness.values, proof);

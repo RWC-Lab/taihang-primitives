@@ -21,8 +21,10 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <iosfwd>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -144,6 +146,34 @@ bool valid_parameters(const PublicParameters& pp, std::size_t count);
 inline constexpr std::size_t kLinearLength = 8;
 using Blinding = std::array<ZnElement, kLinearLength>;
 
+/**
+ * @brief Encodings shared by the selection challenge and the reciprocal challenge.
+ *
+ * Only the parent selection proof supplies these bytes. Its first round has
+ * checked the parameters and the points C_L and C_O in the current proof.
+ * The encodings are local to one invocation of prove() or verify().
+ */
+class FirstRound {
+public:
+    /** @brief Check and encode g, h, C_L and C_O for this selection. */
+    bool initialize(const PublicParameters& pp, const Proof& proof);
+
+    /** @pre The parameters and first two commitments remain fixed between rounds. */
+    bool matches(const PublicParameters& pp, const Proof& proof) const;
+    std::string_view bases() const { return encoded_bases; }
+    std::string_view commitments() const { return encoded_commitments; }
+
+private:
+    const PublicParameters* parameters = nullptr;
+    const Proof* argument = nullptr;
+    const Zn* ring = nullptr;
+    std::size_t range_bits = 0;
+    std::size_t max_aggregation = 0;
+    std::vector<ECPoint> points;
+    std::string encoded_bases;
+    std::string encoded_commitments;
+};
+
 /** @brief Norm and blinding coordinates of a circuit commitment. */
 struct Opening {
     std::vector<ZnElement> n;
@@ -184,14 +214,51 @@ void respond(const PublicParameters& pp,
              const std::vector<ZnElement>& weights,
              ProverState&& state,
              Proof& proof,
-             std::ostringstream& transcript);
+             std::ostringstream& transcript,
+             const FirstRound* first = nullptr);
 
 /** @brief Check the same value rows using the parent's transcript. */
 bool verify_embedded(const PublicParameters& pp,
                      const Statement& statement,
                      const std::vector<ZnElement>& weights,
                      const Proof& proof,
-                     std::ostringstream& transcript);
+                     std::ostringstream& transcript,
+                     const FirstRound* first = nullptr);
+
+/**
+ * @brief Open one selected row, followed by the shifted row for a positive interval.
+ * @param divisor Optional common denominator of the input blinding factors.
+ * @pre The parent transcript fixes the selected commitment V before alpha.
+ */
+void respond_selected(const PublicParameters& pp,
+                      const Witness& witness,
+                      const std::vector<ZnElement>& weights,
+                      ProverState&& state,
+                      Proof& proof,
+                      std::ostringstream& transcript,
+                      const FirstRound& first,
+                      const ZnElement* divisor = nullptr);
+
+/**
+ * @brief A selection equation G = x^m V, with the terms of G fixed before alpha.
+ *
+ * The verifier inverts x^m with the circuit denominators. The parent appends
+ * the terms of scale*G and checks the remaining selection equation. Only the
+ * coefficient of G depends on the range challenges.
+ */
+struct Selection {
+    ZnElement divisor;
+    std::function<bool(const ZnElement& scale, std::vector<const ECPoint*>& points,
+                       std::vector<ZnElement>& scalars)> append;
+};
+
+/** @brief Include the selected commitment in the norm verification equation. */
+bool verify_selected(const PublicParameters& pp,
+                     const Selection& selection,
+                     const std::vector<ZnElement>& weights,
+                     const Proof& proof,
+                     std::ostringstream& transcript,
+                     const FirstRound& first);
 
 } // namespace detail
 

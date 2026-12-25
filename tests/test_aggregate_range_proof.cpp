@@ -7,6 +7,8 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <taihang/zkp/range_proofs/aggregate_range_proof.hpp>
@@ -76,6 +78,44 @@ TEST_F(AggregateRangeProofTest, ChecksTheGeneratorsAndDelayedCommitments) {
 TEST_F(AggregateRangeProofTest, AcceptsWeightedAggregateWithNonPowerOfTwoCount) {
     EXPECT_EQ(pp.vector_length, 32U);
     EXPECT_TRUE(range::verify(pp, statement, range::prove(pp, statement, witness)));
+}
+
+TEST_F(AggregateRangeProofTest, SelectedTermsGiveTheSameEquationAsTheExplicitAggregate) {
+    const ZnElement y(pp.ring_ctx, BigInt(uint64_t{3}));
+    const ZnElement z(pp.ring_ctx, BigInt(uint64_t{7}));
+    const ZnElement x(pp.ring_ctx, BigInt(uint64_t{11}));
+    const auto& weights = statement.weights;
+    auto proof = empty();
+    auto state = range::detail::prepare(pp, witness.values, proof);
+    auto poly = range::detail::commit(pp, std::move(state), weights, y, z, z * z, proof);
+    range::detail::respond(pp, std::move(poly), witness.randomness, y, z, x, proof, "selection");
+    ASSERT_TRUE(range::detail::valid_proof(pp, proof));
+    ASSERT_TRUE(range::detail::verify_embedded(pp, {&statement.aggregate},
+        {pp.ring_ctx->get_one()}, weights, y, z, x, proof, "selection"));
+
+    // With G = x_1^m V, the coefficient of G must be batch*z^2 / x_1^m.
+    const auto divisor = y * y * y;
+    const auto g = statement.aggregate * divisor;
+    const auto append = [&](const ZnElement& scale, auto& points, auto& scalars) {
+        points.push_back(&g);
+        scalars.push_back(scale);
+        return true;
+    };
+    const auto check = [&](const ZnElement& denominator) {
+        return range::detail::verify_selected(pp, append, weights, y, z, x, proof,
+                                              "selection", &denominator);
+    };
+    EXPECT_TRUE(check(divisor));
+    EXPECT_FALSE(check(y));
+    EXPECT_FALSE(check(pp.ring_ctx->get_zero()));
+    const Zn other(pp.ring_ctx->modulus);
+    EXPECT_FALSE(check(other.get_one()));
+    const auto reject = [&](const ZnElement& scale, auto& points, auto& scalars) {
+        append(scale, points, scalars);
+        return false;
+    };
+    EXPECT_FALSE(range::detail::verify_selected(pp, reject, weights, y, z, x, proof,
+                                                "selection", &divisor));
 }
 
 TEST_F(AggregateRangeProofTest, AcceptsDelayedAggregateAndRecoversBridgeWeights) {
@@ -218,7 +258,7 @@ TEST(AggregateRangeProofStandaloneTest, HandlesSingleBitAndSingleValue) {
     EXPECT_TRUE(range::verify_delayed(pp, proof));
 }
 
-// The following two tests exercise the scaled generators of the inner-product argument.
+// The following tests exercise the scaled generators of the inner-product argument.
 namespace ip = taihang::zkp::range_proofs::inner_product;
 
 class ScaledInnerProductProofTest : public ::testing::Test {
@@ -232,6 +272,32 @@ protected:
     ip::PublicParameters pp;
     ip::Witness witness;
 };
+
+TEST_F(ScaledInnerProductProofTest, MatchesTheStandaloneArgumentOnScaledBases) {
+    // Compare the two realizations of H'_i and u' with the same public point P.
+    auto scaled = pp;
+    auto factors = gen_random_znelement_vector(pp.ring_ctx, pp.vector_length);
+    const auto e = pp.ring_ctx->gen_random();
+    auto product = pp.ring_ctx->get_zero();
+    for (std::size_t i = 0; i < pp.vector_length; ++i) {
+        scaled.h[i] = pp.h[i] * factors[i];
+        product += witness.a[i] * witness.b[i];
+    }
+    scaled.u = pp.u * e;
+    const ip::Statement statement{ec_point_msm(scaled.g, witness.a) +
+                                  ec_point_msm(scaled.h, witness.b) + scaled.u * product};
+    const std::string context("ipa\0test", 8);
+    const auto original = ip::prove(scaled, statement, witness, context);
+    const auto embedded = range::detail::prove_scaled_inner_product(
+        pp, statement, witness, factors, e, context);
+    EXPECT_EQ(embedded, original);
+    EXPECT_TRUE(ip::verify(scaled, statement, embedded, context));
+    std::ostringstream encoded, expected;
+    ASSERT_TRUE(range::detail::verify_scaled_inner_product(
+        pp, statement, original, factors, e, context, &encoded));
+    range::detail::write_inner_product(expected, original);
+    EXPECT_EQ(encoded.view(), expected.view());
+}
 
 TEST_F(ScaledInnerProductProofTest, AcceptsFactoredGeneratorsAndRejectsTampering) {
     std::vector<ZnElement> factors(pp.vector_length, pp.ring_ctx->get_one());

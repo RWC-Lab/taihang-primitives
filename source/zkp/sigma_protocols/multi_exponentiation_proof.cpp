@@ -226,8 +226,7 @@ bool verify(const PublicParameters& pp,
     }
 
     // Move G and all L/R terms to the left and check the resulting group equation with one MSM.
-    std::vector<const ECPoint*> points(pp.vector_length + 2 * pp.rounds + 1,
-                                       nullptr);
+    std::vector<const ECPoint*> points(pp.vector_length + 2 * pp.rounds + 1, nullptr);
     ScalarVector scalars(points.size(), pp.ring_ctx->get_zero());
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         points[i] = &pp.g[i];

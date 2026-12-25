@@ -124,6 +124,8 @@ std::vector<ZnElement> delayed_weights(const PublicParameters& pp,
 namespace detail {
 
 using ScalarVector = std::vector<ZnElement>;
+using bulletproof_plus_plus::detail::FirstRound;
+using bulletproof_plus_plus::detail::Selection;
 
 /** @brief Private openings fixed before deriving the selection weights. */
 struct ProverState {
@@ -149,10 +151,12 @@ ProverState prepare(const PublicParameters& pp,
 
 /**
  * @brief Append C_L and C_O after the index commitments and derive 1,z,...,z^(k-1).
+ * @param first If supplied, retain the four encodings for this selection only.
  * @return An empty vector for incompatible parameters or first-round commitments.
  */
 ScalarVector selection_weights(const PublicParameters& pp, bool positive,
-                               const Proof& proof, std::ostringstream& transcript);
+                               const Proof& proof, std::ostringstream& transcript,
+                               FirstRound* first = nullptr);
 
 /** @brief Open the selected aggregate after the index polynomial challenge. */
 void respond(const PublicParameters& pp,
@@ -161,14 +165,56 @@ void respond(const PublicParameters& pp,
              const ScalarVector& weights,
              const ZnElement& randomness,
              Proof& proof,
-             std::string_view context);
+             std::string_view context,
+             const FirstRound* first = nullptr);
 
 /** @brief Verify V and, when required, V - h*sum_j w_j with one norm linear argument. */
 bool verify_embedded(const PublicParameters& pp,
                      bool positive,
                      const Statement& statement,
                      const Proof& proof,
-                     std::string_view context);
+                     std::string_view context,
+                     const FirstRound* first = nullptr);
+
+/**
+ * @brief Open the aggregate selected by the index polynomials with randomness z_g/x^m.
+ * @param divisor If supplied, randomness is z_g and divisor is x^m.
+ * @pre The complete selection transcript in context determines V before alpha.
+ *      Use the weights and the first round of the same selection.
+ */
+void respond_selected(const PublicParameters& pp,
+                      ProverState&& state,
+                      bool positive,
+                      const ScalarVector& weights,
+                      const ZnElement& randomness,
+                      Proof& proof,
+                      std::string_view context,
+                      const FirstRound& first,
+                      const ZnElement* divisor = nullptr);
+
+/**
+ * @brief Substitute V = G / x^m in the norm verification equation.
+ * @pre The parent checks the input points and fixes G and x in the selection
+ *      transcript. The selection equation must hold independently of the range proof.
+ */
+bool verify_selected(const PublicParameters& pp,
+                     bool positive,
+                     const Selection& selection,
+                     const ScalarVector& weights,
+                     const Proof& proof,
+                     std::string_view context,
+                     const FirstRound& first);
+
+/** @brief Use the checked points and coefficients of an already expanded G. */
+bool verify_selected(const PublicParameters& pp,
+                     bool positive,
+                     const std::vector<const ECPoint*>& points,
+                     const ScalarVector& scalars,
+                     const ScalarVector& weights,
+                     const Proof& proof,
+                     std::string_view context,
+                     const FirstRound& first,
+                     const ZnElement* divisor = nullptr);
 
 } // namespace detail
 } // namespace taihang::zkp::range_proofs::aggregate_bulletproof_plus_plus

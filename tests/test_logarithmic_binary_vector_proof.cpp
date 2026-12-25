@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -88,6 +89,17 @@ TEST_F(LogarithmicBinaryVectorProofTest, SetupReusesParentContextsAndBases) {
     EXPECT_EQ(composed.inner_product_u, pp.inner_product_u);
     EXPECT_TRUE(binary_vector::verify(
         pp, statement, binary_vector::prove(composed, statement, witness)));
+}
+
+TEST_F(LogarithmicBinaryVectorProofTest, ParentReceivesTheCompleteProofInStreamOrder) {
+    const std::string context("a\0b", 3);
+    const binary_vector::detail::Relation relation{statement.p, std::nullopt};
+    std::ostringstream prover, verifier, expected;
+    const auto proof = binary_vector::detail::prove(pp, relation, witness, context, &prover);
+    ASSERT_TRUE(binary_vector::detail::verify(pp, relation, proof, context, &verifier));
+    expected << proof;
+    EXPECT_EQ(prover.view(), expected.view());
+    EXPECT_EQ(verifier.view(), expected.view());
 }
 
 TEST_F(LogarithmicBinaryVectorProofTest, AcceptsValidProofAndLogarithmicSize) {

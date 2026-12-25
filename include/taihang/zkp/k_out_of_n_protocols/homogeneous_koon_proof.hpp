@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <iosfwd>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -169,6 +170,9 @@ struct ProverState {
     ScalarVector beta;  ///< Coefficients beta_d of h in C_c, used only in Figure 4.
 };
 
+/** @brief Figure 4 opens the aggregate. Figure 5 uses it in the range proof. */
+enum class Aggregation { Opening, Range };
+
 /** @brief Points and scalars of the MSM for the aggregate commitment. */
 struct Aggregate {
     /// The MSM borrows its bases from the statement and the selection proof.
@@ -176,6 +180,7 @@ struct Aggregate {
     ScalarVector scalars;
 };
 
+bool valid_parameters(const PublicParameters& pp);
 SelectionProof initialize(const PublicParameters& pp);
 bool valid(const PublicParameters& pp,
            const Statement& statement,
@@ -189,7 +194,8 @@ void append_first(std::ostream& out,
                   const PublicParameters& pp,
                   const Statement& statement,
                   const SelectionProof& proof,
-                  std::string_view context);
+                  std::string_view context,
+                  std::string* linear_commitments = nullptr);
 /**
  * @brief Compute the two lists of correction terms.
  *
@@ -201,9 +207,13 @@ void correct(const PublicParameters& pp,
              const ScalarVector& weights,
              ProverState& state,
              SelectionProof& proof,
-             bool mask_values);
+             Aggregation mode);
 void append_corrections(std::ostream& out, const SelectionProof& proof);
-/** @brief Return the blinding response z_g. The proof in Figure 4 also requires z_h. */
+/**
+ * @brief Return z_g and write z_h in Figure 4, or return gamma = z_g / x^m in Figure 5.
+ * @param binary_encoding Optional encoding of the logarithmic proof for Bulletproofs++.
+ * @param divisor For a range proof, return z_g and store x^m here to batch the inversion.
+ */
 ZnElement respond(const PublicParameters& pp,
                   const Witness& witness,
                   ProverState&& state,
@@ -211,20 +221,47 @@ ZnElement respond(const PublicParameters& pp,
                   const ZnElement& x,
                   SelectionProof& proof,
                   std::string_view context,
-                  ZnElement* z_h = nullptr);
+                  ZnElement* z_h = nullptr,
+                  std::ostream* binary_encoding = nullptr,
+                  ZnElement* divisor = nullptr);
 /**
  * @brief Verify the bit proofs and Equation (9) and reconstruct the left side of Equation (8).
  *
- * The caller checks the opening or incorporates the resulting MSM into a range proof.
+ * For the range proof, divide Equation (8) by x^m to obtain the commitment V.
+ * For the proof of openings, retain the original coefficients.
  * The points refer to the supplied parameters, statement, and proof.
+ * @param binary_encoding Optional encoding of the verified logarithmic proof.
  */
 bool verify_and_aggregate(const PublicParameters& pp,
                           const Statement& statement,
                           const SelectionProof& proof,
                           const ScalarVector& weights,
                           const ZnElement& x,
+                          Aggregation mode,
                           Aggregate& aggregate,
-                          std::string_view context);
+                          std::string_view context,
+                          std::ostream* binary_encoding = nullptr);
+
+/** @brief Check the bits in B and P before the range proof derives its challenges. */
+bool verify_bits(const PublicParameters& pp,
+                 const SelectionProof& proof,
+                 const ZnElement& x,
+                 std::string_view context,
+                 std::ostream* binary_encoding);
+
+/**
+ * @brief Check Equation (9) and append the terms of Equation (8) with a common factor.
+ * @pre The caller has checked the statement and the bit proofs at x.
+ *      x_power contains 1,x,...,x^m. A null factor denotes one.
+ */
+bool verify_and_append(const PublicParameters& pp,
+                       const Statement& statement,
+                       const SelectionProof& proof,
+                       const ScalarVector& weights,
+                       const ScalarVector& x_power,
+                       const ZnElement* factor,
+                       std::vector<const ECPoint*>& points,
+                       ScalarVector& scalars);
 
 std::ostream& write_commitments(std::ostream& os, const SelectionProof& proof);
 std::istream& read_commitments(std::istream& is, SelectionProof& proof);

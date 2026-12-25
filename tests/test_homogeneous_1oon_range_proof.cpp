@@ -156,6 +156,7 @@ TEST_F(Homogeneous1oonRangeProofTest, BulletproofsPlusPlusChecksBothIntervals) {
         std::stringstream wire;
         ASSERT_TRUE((wire << proof) && (wire >> decoded));
         EXPECT_EQ(decoded, proof);
+        EXPECT_TRUE(protocol::verify(positive, statement, decoded, "payment"));
         EXPECT_EQ(wire.peek(), std::char_traits<char>::eof());
         std::istringstream truncated(wire.str().substr(0, wire.view().size() - 1));
         EXPECT_FALSE(truncated >> decoded);
@@ -180,6 +181,15 @@ TEST_F(Homogeneous1oonRangeProofTest, BulletproofsPlusPlusBindsIndexAndCorrectio
     proof = valid;
     proof.c_c.pop_back();
     EXPECT_FALSE(protocol::verify(params, statement, proof));
+    proof = valid;
+    proof.c_c.front().add_inplace(pp.selector.g);
+    EXPECT_FALSE(protocol::verify(params, statement, proof));
+    proof = valid;
+    proof.linear_binary.f.front() += pp.selector.ring_ctx->get_one();
+    EXPECT_FALSE(protocol::verify(params, statement, proof));
+    auto other = statement;
+    other.commitments[1].add_inplace(pp.selector.h);
+    EXPECT_FALSE(protocol::verify(params, other, valid));
     proof = valid;
     proof.range = protocol::prove(params, statement, witness).range;
     EXPECT_FALSE(protocol::verify(params, statement, proof));

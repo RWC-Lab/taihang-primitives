@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -109,6 +110,26 @@ protected:
     ZnElement rho{pp.ring_ctx, BigInt(7)};
     nl::Statement st{commitment(pp, witness, c, rho), c, rho};
 };
+
+TEST_F(NormLinearProofTest, IncrementalChallengesMatchTheCompleteTranscript) {
+    std::ostringstream full, incremental;
+    const std::string context("parent\0context", 14);
+    full << context << st.commitment;
+    incremental << context << st.commitment;
+    nl::detail::Transcript transcript(incremental, *pp.ring_ctx);
+
+    // Grow the transcript across several buffer sizes. Each challenge includes
+    // the previous response as well as the next label and commitments.
+    for (const auto* label : {"alpha", "rho", "lambda", "beta", "delta", "tau", "gamma"}) {
+        const std::string block(1 + full.view().size(), '\0');
+        full << block << pp.u;
+        incremental << block << pp.u;
+        const auto excluded = std::string_view(label) == "alpha" ? 15u : 0u;
+        const auto expected = nl::detail::challenge(full, *pp.ring_ctx, label, excluded);
+        ASSERT_EQ(transcript.challenge(label, excluded), expected);
+        EXPECT_EQ(incremental.view(), full.view());
+    }
+}
 
 TEST_F(NormLinearProofTest, FoldsTheRangeProofOpeningInThreeRounds) {
     const auto proof = nl::prove(pp, st, witness, "norm-test");

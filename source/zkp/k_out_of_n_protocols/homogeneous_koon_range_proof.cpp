@@ -5,8 +5,6 @@
 
 #include <taihang/zkp/k_out_of_n_protocols/homogeneous_koon_range_proof.hpp>
 
-#include <algorithm>
-#include <bit>
 #include <locale>
 #include <sstream>
 #include <stdexcept>
@@ -18,8 +16,6 @@
 namespace taihang::zkp::koon::homogeneous_range {
 namespace {
 
-using nizk::multi_exponentiation::detail::ProofContext;
-using nizk::multi_exponentiation::detail::folding_rounds;
 using nizk::multi_exponentiation::detail::nonzero_challenge;
 using nizk::multi_exponentiation::detail::powers;
 
@@ -42,56 +38,17 @@ bool compatible_range(const BPPlusPlusParameters& pp) {
     const auto& rp = pp.range.circuit;
     return rp.group_ctx == sp.group_ctx && rp.ring_ctx == sp.ring_ctx &&
            rp.max_aggregation == sp.threshold * (pp.interval == Interval::Positive ? 2 : 1) &&
-           range_proofs::bulletproof_plus_plus::detail::valid_parameters(rp, rp.max_aggregation) &&
-           rp.g == sp.g && rp.h == sp.h;
+           rp.g.group_ctx == sp.group_ctx.get() && rp.h.group_ctx == sp.group_ctx.get() &&
+           rp.g.pt_ptr && rp.h.pt_ptr && rp.g == sp.g && rp.h == sp.h;
 }
 
 // The interval fixes how many decompositions are required for the k openings.
 // Check it before using the dimensions of the embedded proof.
 bool valid_parameters(const auto& pp) {
     const auto& sp = pp.subset;
-    const ProofContext ctx{sp.group_ctx.get(), sp.ring_ctx.get()};
-    const auto generator = [&](const ECPoint& point) {
-        return point.group_ctx == ctx.group && point.pt_ptr && !point.is_at_infinity();
-    };
     return (pp.interval == Interval::Positive || pp.interval == Interval::Nonnegative) &&
-           sp.group_ctx && sp.ring_ctx && sp.group_ctx->order == sp.ring_ctx->modulus &&
-           sp.curve_id == sp.group_ctx->curve_id && sp.statement_count >= 2 &&
-           std::has_single_bit(sp.statement_count) && sp.threshold > 0 &&
-           sp.threshold <= sp.statement_count && pp.range.value_count == sp.threshold &&
-           sp.index_bits == folding_rounds(sp.statement_count) &&
-           sp.vector_g.size() == sp.statement_count && sp.vector_h.size() == sp.statement_count &&
-           sp.index_g.size() == sp.threshold * sp.index_bits &&
-           generator(sp.g) && generator(sp.h) && generator(sp.u) && generator(sp.inner_product_u) &&
-           std::all_of(sp.index_g.begin(), sp.index_g.end(), generator) &&
-           std::all_of(sp.vector_g.begin(), sp.vector_g.end(), generator) &&
-           std::all_of(sp.vector_h.begin(), sp.vector_h.end(), generator) &&
+           selection::valid_parameters(sp) && pp.range.value_count == sp.threshold &&
            compatible_range(pp);
-}
-
-bool valid_statement(const homogeneous::PublicParameters& sp, const Statement& statement) {
-    const ProofContext ctx{sp.group_ctx.get(), sp.ring_ctx.get()};
-    return sp.group_ctx && sp.ring_ctx && statement.commitments.size() == sp.statement_count &&
-           ctx.points(statement.commitments);
-}
-
-bool valid_selection(const homogeneous::PublicParameters& pp,
-                     const homogeneous::SelectionProof& proof) {
-    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
-    const auto& linear = proof.linear_binary;
-    return ctx.point(proof.b) && ctx.point(proof.p) && ctx.scalar(proof.z_p) &&
-           ctx.point(linear.a) && ctx.point(linear.c) && ctx.point(linear.d) &&
-           ctx.scalar(linear.z_a) && ctx.scalar(linear.z_c) && ctx.scalars(linear.f) &&
-           ctx.points(proof.c_c) && ctx.points(proof.c_p);
-}
-
-void check_inputs(const auto& pp, const Statement& statement, const Witness& witness) {
-    const auto& sp = pp.subset;
-    const ProofContext ctx{sp.group_ctx.get(), sp.ring_ctx.get()};
-    if (!valid_statement(sp, statement) || !ctx.scalars(witness.values) ||
-        !ctx.scalars(witness.randomness)) {
-        throw std::invalid_argument("invalid homogeneous range statement or witness");
-    }
 }
 
 PublicParameters parameters(homogeneous::PublicParameters subset,
@@ -107,25 +64,55 @@ PublicParameters parameters(homogeneous::PublicParameters subset,
     return {std::move(subset), std::move(range_pp), interval};
 }
 
+// Keep the encoded linear commitments only for this invocation. Both range
+// protocols bind the complete linear proof after the selection challenges.
+struct SelectionTranscript {
+    std::ostringstream stream;
+    std::string linear_commitments;
+
+    SelectionTranscript() {
+        stream.imbue(std::locale::classic());
+    }
+
+    void append_responses(const homogeneous::SelectionProof& proof) {
+        stream << linear_commitments;
+        nizk::linear_binary_vector::detail::write_responses(stream, proof.linear_binary);
+        stream << proof.z_p;
+    }
+};
+
 detail::Rounds first_round(const PublicParameters& pp,
                            const Statement& statement,
                            const Proof& proof,
                            std::string_view context,
-                           std::ostringstream& transcript) {
-    transcript << "taihang/homogeneous-koon-range/v1/";
-    selection::append_first(transcript, pp.subset, statement, proof.subset, context);
-    return detail::first_round(pp.range, proof.range, proof.shifted, transcript);
+                           SelectionTranscript& transcript) {
+    transcript.stream << "taihang/homogeneous-koon-range/v1/";
+    selection::append_first(transcript.stream, pp.subset, statement, proof.subset, context,
+                            &transcript.linear_commitments);
+    return detail::first_round(pp.range, proof.range, proof.shifted, transcript.stream);
 }
 
-ZnElement final_round(const PublicParameters& pp,
-                      const Proof& proof,
-                      detail::Rounds& rounds,
-                      std::ostringstream& transcript) {
+void final_round(const PublicParameters& pp,
+                 const Proof& proof,
+                 detail::Rounds& rounds,
+                 std::ostringstream& transcript) {
     // In Figure 5 both lists of correction terms
     // and the polynomial commitments T1 and T2 precede the challenges x_1 and x_2.
     selection::append_corrections(transcript, proof.subset);
     detail::final_round(pp.range, proof.range, proof.shifted, rounds, transcript);
-    return powers(pp.subset.index_bits + 1, rounds.selector_x).back().inv();
+}
+
+// The selection transcript fixes G. Both range arguments supply the
+// coefficient of G in their final verification equation.
+auto selection_terms(const homogeneous::PublicParameters& pp,
+                     const Statement& statement,
+                     const homogeneous::SelectionProof& proof,
+                     const std::vector<ZnElement>& weights,
+                     const std::vector<ZnElement>& x_power) {
+    return [&](const ZnElement& scale, auto& points, auto& scalars) {
+        return selection::verify_and_append(pp, statement, proof, weights, x_power,
+                                            &scale, points, scalars);
+    };
 }
 
 } // namespace
@@ -188,31 +175,30 @@ Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
             std::string_view context) {
-    check_inputs(pp, statement, witness);
     Proof proof = initialize_proof(pp);
     auto state = selection::commit(pp.subset, statement, witness, proof.subset);
     auto masks = detail::prepare(pp.range, witness.values, proof.range, proof.shifted);
 
     // The index and bit commitments determine the common challenge z.
-    std::ostringstream transcript;
-    transcript.imbue(std::locale::classic());
+    SelectionTranscript transcript;
     auto rounds = first_round(pp, statement, proof, context, transcript);
 
     // The random multiple of g hides the blinding factor.
     // Omitting the multiple of h preserves the value coefficient for the range equation.
-    selection::correct(pp.subset, statement, rounds.weights, state, proof.subset, false);
+    selection::correct(pp.subset, statement, rounds.weights, state, proof.subset,
+                       selection::Aggregation::Range);
     auto poly = detail::commit(pp.range, std::move(masks), rounds,
                                proof.range, proof.shifted);
 
     // The leading coefficient of each index polynomial contributes x_1^m.
     // Dividing z_g by this factor gives the blinding factor gamma in Figure 5.
-    const ZnElement normalization = final_round(pp, proof, rounds, transcript);
-    const ZnElement z_g = selection::respond(
+    final_round(pp, proof, rounds, transcript.stream);
+    const ZnElement gamma = selection::respond(
         pp.subset, witness, std::move(state), rounds.weights, rounds.selector_x,
-        proof.subset, transcript.str());
-    transcript << proof.subset.linear_binary << proof.subset.z_p;
-    detail::respond(pp.range, std::move(poly), rounds, z_g * normalization,
-                    proof.range, proof.shifted, transcript.str());
+        proof.subset, transcript.stream.view());
+    transcript.append_responses(proof.subset);
+    detail::respond(pp.range, std::move(poly), rounds, gamma,
+                    proof.range, proof.shifted, transcript.stream.view());
     return proof;
 }
 
@@ -220,32 +206,44 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    if (!valid_parameters(pp) || !valid_statement(pp.subset, statement) ||
-        !selection::valid(pp.subset, statement, proof.subset) ||
-        !valid_selection(pp.subset, proof.subset) ||
+    if (!valid_parameters(pp) || !selection::valid(pp.subset, statement, proof.subset) ||
         proof.shifted.has_value() != (pp.interval == Interval::Positive) ||
         !range::detail::valid_proof(pp.range, proof.range) ||
         (proof.shifted && !range::detail::valid_proof(pp.range, *proof.shifted))) {
         return false;
     }
-    std::ostringstream transcript;
-    transcript.imbue(std::locale::classic());
+    SelectionTranscript transcript;
     auto rounds = first_round(pp, statement, proof, context, transcript);
-    const ZnElement normalization = final_round(pp, proof, rounds, transcript);
+    final_round(pp, proof, rounds, transcript.stream);
+    if (!proof.shifted) {
+        // A single range equation needs the terms of V only once. Include
+        // its batching factor in the k weights before evaluating Equation (8).
+        if (!selection::verify_bits(pp.subset, proof.subset, rounds.selector_x,
+                                    transcript.stream.view(), nullptr)) {
+            return false;
+        }
+        transcript.append_responses(proof.subset);
+        const auto x_power = powers(pp.subset.index_bits + 1, rounds.selector_x);
+        const auto append = selection_terms(pp.subset, statement, proof.subset,
+                                            rounds.weights, x_power);
+        const auto& c = rounds.value;
+        return range::detail::verify_selected(pp.range, append, rounds.weights, c.y, c.z, c.x,
+            proof.range, transcript.stream.str() + "/value", &x_power.back());
+    }
+
+    // The positive interval has two independent range equations. Check
+    // Equation (9) once and reuse the normalized coefficients in both.
     selection::Aggregate aggregate;
-    if (!selection::verify_and_aggregate(pp.subset, statement, proof.subset, rounds.weights,
-                                         rounds.selector_x, aggregate, transcript.str())) {
+    if (!selection::verify_and_aggregate(
+            pp.subset, statement, proof.subset, rounds.weights, rounds.selector_x,
+            selection::Aggregation::Range, aggregate, transcript.stream.view())) {
         return false;
     }
 
-    // Scale the MSM by x_1^(-m).
-    // The coefficient of h is now sum_i w_i*v_i and the coefficient of g is gamma.
-    for (auto& scalar : aggregate.scalars) {
-        scalar *= normalization;
-    }
-    transcript << proof.subset.linear_binary << proof.subset.z_p;
+    // Include the terms of V directly in the range verification equation.
+    transcript.append_responses(proof.subset);
     return detail::verify(pp.range, rounds, aggregate.points, aggregate.scalars,
-                          proof.range, proof.shifted, transcript.str());
+                          proof.range, proof.shifted, transcript.stream.view());
 }
 
 namespace {
@@ -266,12 +264,13 @@ std::vector<ZnElement> selection_weights(const BPPlusPlusParameters& pp,
                                          const Statement& statement,
                                          const BPPlusPlusProof& proof,
                                          std::string_view context,
-                                         std::ostringstream& transcript) {
-    transcript.imbue(std::locale::classic());
-    transcript << "taihang/homogeneous-koon-range/bp++/v1/";
-    selection::append_first(transcript, pp.subset, statement, proof.subset, context);
+                                         SelectionTranscript& transcript,
+                                         bpp::detail::FirstRound& first) {
+    transcript.stream << "taihang/homogeneous-koon-range/bp++/v2/";
+    selection::append_first(transcript.stream, pp.subset, statement, proof.subset, context,
+                            &transcript.linear_commitments);
     return bpp::detail::selection_weights(pp.range, pp.interval == Interval::Positive,
-                                         proof.range, transcript);
+                                          proof.range, transcript.stream, &first);
 }
 
 ZnElement index_challenge(const BPPlusPlusParameters& pp, const BPPlusPlusProof& proof,
@@ -326,30 +325,37 @@ BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
                       const Witness& witness,
                       std::string_view context) {
     const auto& sp = pp.subset;
-    check_inputs(pp, statement, witness);
     const bool positive = pp.interval == Interval::Positive;
-    auto proof = initialize_proof(pp);
+    if (!valid_parameters(pp)) {
+        throw std::invalid_argument("invalid homogeneous range parameters");
+    }
+    // prepare() and respond() supply all circuit commitments and the norm proof.
+    BPPlusPlusProof proof{selection::initialize(sp), bpp::Proof()};
     auto indices = selection::commit(sp, statement, witness, proof.subset);
     auto digits = bpp::detail::prepare(pp.range, witness.values, positive, proof.range);
 
     // C_L contains both blocks for a positive interval. The weights now
     // depend on all digits and on the indices committed in B and P.
-    std::ostringstream transcript;
-    const auto weights = selection_weights(pp, statement, proof, context, transcript);
+    SelectionTranscript transcript;
+    bpp::detail::FirstRound first;
+    const auto weights = selection_weights(pp, statement, proof, context, transcript, first);
     if (weights.empty()) {
         throw std::invalid_argument("invalid homogeneous range parameters");
     }
-    selection::correct(sp, statement, weights, indices, proof.subset, false);
-    const auto x = index_challenge(pp, proof, transcript);
+    selection::correct(sp, statement, weights, indices, proof.subset,
+                       selection::Aggregation::Range);
+    const auto x = index_challenge(pp, proof, transcript.stream);
+    std::ostringstream binary;
+    ZnElement divisor;
     const auto z_g = selection::respond(sp, witness, std::move(indices), weights, x,
-                                        proof.subset, transcript.view());
+        proof.subset, transcript.stream.view(), nullptr, &binary, &divisor);
 
     // The coefficient of X^m in the weighted sum selects the k values.
-    // Dividing by x^m gives a commitment with blinding factor z_g/x^m.
-    transcript << proof.subset.linear_binary << proof.subset.z_p << proof.subset.logarithmic_binary;
-    const auto gamma = z_g * powers(sp.index_bits + 1, x).back().inv();
-    bpp::detail::respond(pp.range, std::move(digits), positive, weights, gamma,
-                        proof.range, transcript.view());
+    // Invert x^m with the digit denominators to obtain the blinding factor z_g/x^m.
+    transcript.append_responses(proof.subset);
+    transcript.stream << binary.view();
+    bpp::detail::respond_selected(pp.range, std::move(digits), positive, weights, z_g,
+                                  proof.range, transcript.stream.view(), first, &divisor);
     return proof;
 }
 
@@ -358,36 +364,30 @@ bool verify(const BPPlusPlusParameters& pp,
             const BPPlusPlusProof& proof,
             std::string_view context) {
     const auto& sp = pp.subset;
-    if (!valid_parameters(pp) || !valid_statement(sp, statement) ||
-        !selection::valid(sp, statement, proof.subset) ||
-        !valid_selection(sp, proof.subset)) {
+    if (!valid_parameters(pp) || !selection::valid(sp, statement, proof.subset)) {
         return false;
     }
-    std::ostringstream transcript;
-    auto weights = selection_weights(pp, statement, proof, context, transcript);
+    SelectionTranscript transcript;
+    bpp::detail::FirstRound first;
+    const auto weights = selection_weights(pp, statement, proof, context, transcript, first);
     if (weights.empty()) {
         return false;
     }
-    const auto x = index_challenge(pp, proof, transcript);
-    selection::Aggregate aggregate;
-    if (!selection::verify_and_aggregate(sp, statement, proof.subset, weights, x,
-                                         aggregate, transcript.view())) {
+    const auto x = index_challenge(pp, proof, transcript.stream);
+    std::ostringstream binary;
+    if (!selection::verify_bits(sp, proof.subset, x, transcript.stream.view(), &binary)) {
         return false;
     }
 
-    // Undo the leading factor x^m on every term of the selection equation before
-    // evaluating the MSM for V.
-    const auto normalization = powers(sp.index_bits + 1, x).back().inv();
-    for (auto& a : aggregate.scalars) {
-        a *= normalization;
-    }
-    auto v = ec_point_msm(aggregate.points, aggregate.scalars);
-
-    // The range argument continues from the completed selection proof, including the proof
-    // that the selected indices are distinct.
-    transcript << proof.subset.linear_binary << proof.subset.z_p << proof.subset.logarithmic_binary;
-    return bpp::detail::verify_embedded(pp.range, pp.interval == Interval::Positive,
-        {std::move(v), std::move(weights)}, proof.range, transcript.view());
+    // All terms of G are fixed before alpha. For V = G/x^m, apply the
+    // coefficient of V divided by x^m to the k weights in Equation (8).
+    // Equation (9) is checked separately with its original coefficients.
+    transcript.append_responses(proof.subset);
+    transcript.stream << binary.view();
+    const auto x_power = powers(sp.index_bits + 1, x);
+    const auto append = selection_terms(sp, statement, proof.subset, weights, x_power);
+    return bpp::detail::verify_selected(pp.range, pp.interval == Interval::Positive,
+        {x_power.back(), append}, weights, proof.range, transcript.stream.view(), first);
 }
 
 namespace detail {
@@ -509,7 +509,7 @@ bool verify(const range::PublicParameters& pp,
             const std::optional<range::Proof>& shifted,
             std::string_view context) {
     const auto& c = rounds.value;
-    if (!range::detail::verify_embedded(pp, points, scalars, rounds.weights, c.y, c.z,
+    if (!range::detail::verify_selected(pp, points, scalars, rounds.weights, c.y, c.z,
                                         c.x, proof, std::string(context) + "/value")) {
         return false;
     }
@@ -529,7 +529,7 @@ bool verify(const range::PublicParameters& pp,
     points.push_back(&pp.h);
     scalars.push_back(-sum);
     const auto& d = *rounds.shifted;
-    return range::detail::verify_embedded(pp, points, scalars, rounds.weights, d.y, d.z,
+    return range::detail::verify_selected(pp, points, scalars, rounds.weights, d.y, d.z,
                                           d.x, *shifted, std::string(context) + "/shifted");
 }
 

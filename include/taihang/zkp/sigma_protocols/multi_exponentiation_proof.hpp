@@ -165,8 +165,8 @@ std::istream& read_point_vectors(std::istream& is,
 /**
  * @brief Check proof elements before appending them to a transcript or MSM.
  *
- * Points and scalars retain non-owning pointers to their arithmetic
- * contexts. A proof received from another party must be deserialized
+ * Points and scalars retain non-owning pointers to their arithmetic contexts. 
+ * A proof received from another party must be deserialized 
  * with the verifier's group and scalar ring.
  */
 struct ProofContext {

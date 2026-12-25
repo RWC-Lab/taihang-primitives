@@ -157,7 +157,7 @@ BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
                       const Witness& witness,
                       std::string_view context = {});
 
-/** @brief Recover the commitment to v_l and verify the embedded range argument. */
+/** @brief Check the opening of S and substitute the terms of V in the norm equation. */
 bool verify(const BPPlusPlusParameters& pp,
             const Statement& statement,
             const BPPlusPlusProof& proof,

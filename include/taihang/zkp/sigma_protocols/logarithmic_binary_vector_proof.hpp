@@ -150,15 +150,19 @@ struct Relation {
 
 PublicParameters setup(int curve_id, std::size_t vector_length, const std::string& domain);
 
+// If requested, also write the proof in stream order for the parent protocol.
+// The verifier's encoding is valid only when verification succeeds.
 Proof prove(const PublicParameters& pp,
             const Relation& statement,
             const Witness& witness,
-            std::string_view context);
+            std::string_view context,
+            std::ostream* encoding = nullptr);
 
 bool verify(const PublicParameters& pp,
             const Relation& statement,
             const Proof& proof,
-            std::string_view context);
+            std::string_view context,
+            std::ostream* encoding = nullptr);
 
 } // namespace detail
 

@@ -7,9 +7,11 @@
 
 #include <openssl/obj_mac.h>
 
+#include <algorithm>
 #include <istream>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <sstream>
@@ -23,6 +25,7 @@
 namespace taihang::zkp::koon::homogeneous {
 namespace {
 
+using nizk::multi_exponentiation::detail::ProofContext;
 using nizk::multi_exponentiation::detail::commit_vector;
 using nizk::multi_exponentiation::detail::commit_vectors;
 using nizk::multi_exponentiation::detail::derive_generator;
@@ -54,6 +57,16 @@ logarithmic_binary::PublicParameters logarithmic_parameters(const PublicParamete
     return logarithmic_binary::setup(
         pp.group_ctx, pp.ring_ctx, pp.g, pp.h, pp.u, pp.inner_product_u,
         pp.vector_g, pp.vector_h);
+}
+
+// The coefficient of s_j in P + sum_j H_j is G_j + H_j.
+std::vector<ECPoint> selection_bases(const PublicParameters& pp) {
+    std::vector<ECPoint> bases;
+    bases.reserve(pp.statement_count);
+    for (std::size_t j = 0; j < pp.statement_count; ++j) {
+        bases.push_back(pp.vector_g[j] + pp.vector_h[j]);
+    }
+    return bases;
 }
 
 } // namespace
@@ -120,6 +133,18 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
 
 namespace detail {
 
+bool valid_parameters(const PublicParameters& pp) {
+    const auto generator = [&](const ECPoint& p) {
+        return p.group_ctx == pp.group_ctx.get() && p.pt_ptr && !p.is_at_infinity();
+    };
+    return valid_dimensions(pp) && pp.group_ctx && pp.ring_ctx &&
+           pp.group_ctx->order == pp.ring_ctx->modulus && pp.curve_id == pp.group_ctx->curve_id &&
+           generator(pp.g) && generator(pp.h) && generator(pp.u) && generator(pp.inner_product_u) &&
+           std::all_of(pp.index_g.begin(), pp.index_g.end(), generator) &&
+           std::all_of(pp.vector_g.begin(), pp.vector_g.end(), generator) &&
+           std::all_of(pp.vector_h.begin(), pp.vector_h.end(), generator);
+}
+
 // The bit responses have length k*m, but each correction list has only m points.
 // The contributions of the k indices have already been added.
 SelectionProof initialize(const PublicParameters& pp) {
@@ -148,24 +173,32 @@ std::istream& read_commitments(std::istream& is, SelectionProof& proof) {
 bool valid(const PublicParameters& pp,
            const Statement& statement,
            const SelectionProof& proof) {
-    return valid_dimensions(pp) && statement.commitments.size() == pp.statement_count &&
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    const auto& linear = proof.linear_binary;
+    return statement.commitments.size() == pp.statement_count &&
            proof.linear_binary.f.size() == pp.index_g.size() &&
            proof.c_c.size() == pp.index_bits && proof.c_p.size() == pp.index_bits &&
            proof.logarithmic_binary.inner_product.left.size() == pp.index_bits &&
-           proof.logarithmic_binary.inner_product.right.size() == pp.index_bits;
+           proof.logarithmic_binary.inner_product.right.size() == pp.index_bits &&
+           ctx.points(statement.commitments) && ctx.point(proof.b) && ctx.point(proof.p) &&
+           ctx.scalar(proof.z_p) && ctx.point(linear.a) && ctx.point(linear.c) &&
+           ctx.point(linear.d) && ctx.scalar(linear.z_a) && ctx.scalar(linear.z_c) &&
+           ctx.scalars(linear.f) && ctx.points(proof.c_c) && ctx.points(proof.c_p);
 }
 
 ProverState commit(const PublicParameters& pp,
                    const Statement& statement,
                    const Witness& witness,
                    SelectionProof& proof) {
-    require(valid_dimensions(pp), "homogeneous Koon parameter dimensions mismatch");
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
     require(statement.commitments.size() == pp.statement_count,
             "homogeneous Koon statement length mismatch");
     require(witness.indices.size() == pp.threshold &&
             witness.values.size() == pp.threshold &&
             witness.randomness.size() == pp.threshold,
             "homogeneous Koon witness length mismatch");
+    require(ctx.points(statement.commitments) && ctx.scalars(witness.values) &&
+            ctx.scalars(witness.randomness), "invalid homogeneous Koon statement or witness");
 
     const ZnElement zero = pp.ring_ctx->get_zero();
     const ZnElement one = pp.ring_ctx->get_one();
@@ -210,14 +243,28 @@ void append_first(std::ostream& out,
                   const PublicParameters& pp,
                   const Statement& statement,
                   const SelectionProof& proof,
-                  std::string_view context) {
+                  std::string_view context,
+                  std::string* linear_commitments) {
     out << pp.curve_id << '/' << pp.statement_count << '/' << pp.threshold << '/'
         << context.size() << '/' << context << pp.g << pp.h << pp.u << pp.inner_product_u;
     for (const auto& commitment : statement.commitments) {
         out << commitment;
     }
-    out << proof.linear_binary.a << proof.b << proof.linear_binary.c
-        << proof.linear_binary.d << proof.p;
+    const auto& linear = proof.linear_binary;
+    if (!linear_commitments) {
+        out << linear.a << proof.b << linear.c << linear.d << proof.p;
+        return;
+    }
+
+    // The first round binds A, B, C, D and P in this order. The range
+    // transcript later needs A, C and D again before the bit responses.
+    std::ostringstream encoded;
+    encoded << linear.a;
+    const auto a_size = encoded.view().size();
+    out << encoded.view() << proof.b;
+    encoded << linear.c << linear.d;
+    out << encoded.view().substr(a_size) << proof.p;
+    *linear_commitments = std::move(encoded).str();
 }
 
 void correct(const PublicParameters& pp,
@@ -225,23 +272,39 @@ void correct(const PublicParameters& pp,
              const ScalarVector& weights,
              ProverState& state,
              SelectionProof& proof,
-             bool mask_values) {
-    const ZnElement zero = pp.ring_ctx->get_zero();
+             Aggregation mode) {
     // Equation (7) defines p_{i,j}(X) from the m bits of l_i.
     // Accumulate the coefficients for one index at a time.
     // Equation (8) uses the weighted sums and Equation (9) uses the unweighted sums.
     const auto m = pp.index_bits;
     const std::span<const ZnElement> bits = state.indices.a;
     const std::span<const ZnElement> masks = state.linear.alpha;
-    std::vector<ScalarVector> weighted(m, ScalarVector(pp.statement_count, zero));
-    std::vector<ScalarVector> unweighted(m, ScalarVector(pp.statement_count, zero));
-    for (std::size_t i = 0; i < pp.threshold; ++i) {
-        const auto coefficients = selector::selector_coefficients(
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    require(weights.size() == pp.threshold && !weights.empty() && ctx.scalars(weights) &&
+            bits.size() == pp.index_g.size() && masks.size() == bits.size(),
+            "invalid homogeneous Koon selection");
+
+    // Start with p_{0,j}(X). With w_0 = 1 and k = 1, both sums coincide.
+    auto unweighted = selector::selector_coefficients(bits.first(m), masks.first(m));
+    std::vector<ScalarVector> weighted;
+    if (pp.threshold > 1 || !weights.front().value.is_one()) {
+        weighted = unweighted;
+        if (!weights.front().value.is_one()) {
+            for (auto& row : weighted) {
+                for (auto& coefficient : row) {
+                    coefficient *= weights.front();
+                }
+            }
+        }
+    }
+    for (std::size_t i = 1; i < pp.threshold; ++i) {
+        auto coefficients = selector::selector_coefficients(
             bits.subspan(i * m, m), masks.subspan(i * m, m));
         for (std::size_t d = 0; d < m; ++d) {
             for (std::size_t j = 0; j < pp.statement_count; ++j) {
-                weighted[d][j] += weights[i] * coefficients[d][j];
                 unweighted[d][j] += coefficients[d][j];
+                coefficients[d][j] *= weights[i];
+                weighted[d][j] += coefficients[d][j];
             }
         }
     }
@@ -250,24 +313,22 @@ void correct(const PublicParameters& pp,
     // Figure 5 omits the random multiple of h so the value term can enter the range equation.
     state.rho = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
     state.alpha = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
-    if (mask_values) {
+    if (mode == Aggregation::Opening) {
         state.beta = gen_random_znelement_vector(pp.ring_ctx, pp.index_bits);
     }
 
     // Adding sum_j H_j to P gives a commitment to s under G_j + H_j.
     // The correction terms C_p[d] use the same coefficients without the weights w_i.
-    std::vector<ECPoint> selection_bases(pp.statement_count, ECPoint(pp.group_ctx));
-    for (std::size_t j = 0; j < pp.statement_count; ++j) {
-        selection_bases[j] = pp.vector_g[j] + pp.vector_h[j];
-    }
+    const auto bases = selection_bases(pp);
+    const auto& value_coefficients = weighted.empty() ? unweighted : weighted;
     for (std::size_t degree = 0; degree < pp.index_bits; ++degree) {
         proof.c_c[degree] = commit_vector(
-            statement.commitments, pp.g, weighted[degree], state.rho[degree]);
-        if (mask_values) {
+            statement.commitments, pp.g, value_coefficients[degree], state.rho[degree]);
+        if (mode == Aggregation::Opening) {
             proof.c_c[degree] = proof.c_c[degree] + pp.h * state.beta[degree];
         }
         proof.c_p[degree] = commit_vector(
-            selection_bases, pp.u, unweighted[degree], state.alpha[degree]);
+            bases, pp.u, unweighted[degree], state.alpha[degree]);
     }
 }
 
@@ -287,7 +348,9 @@ ZnElement respond(const PublicParameters& pp,
                   const ZnElement& x,
                   SelectionProof& proof,
                   std::string_view context,
-                  ZnElement* z_h) {
+                  ZnElement* z_h,
+                  std::ostream* binary_encoding,
+                  ZnElement* divisor) {
     const auto linear_pp = linear_binary::setup(pp.group_ctx, pp.ring_ctx, pp.u, pp.index_g);
     proof.linear_binary = linear_binary::detail::respond(
         linear_pp, state.indices, std::move(state.linear), x);
@@ -310,9 +373,18 @@ ZnElement respond(const PublicParameters& pp,
 
     // The logarithmic bit proof for P takes the transcript through x as associated data.
     // Its witness is the indication bit vector s.
-    proof.logarithmic_binary = logarithmic_binary::prove(
-        logarithmic_parameters(pp), {proof.p}, state.incidence, context);
-    return z_g;
+    proof.logarithmic_binary = logarithmic_binary::detail::prove(
+        logarithmic_parameters(pp), {proof.p, std::nullopt}, state.incidence, context,
+        binary_encoding);
+    // Figure 4 opens both coordinates. In Figure 5 the range proof uses
+    // z_g / x^m. Bulletproofs++ can invert x^m with its other denominators.
+    if (divisor) {
+        *divisor = x_power.back();
+    }
+    if (z_h || divisor) {
+        return z_g;
+    }
+    return z_g * x_power.back().inv();
 }
 
 bool verify_and_aggregate(const PublicParameters& pp,
@@ -320,28 +392,87 @@ bool verify_and_aggregate(const PublicParameters& pp,
                           const SelectionProof& proof,
                           const ScalarVector& weights,
                           const ZnElement& x,
+                          Aggregation mode,
                           Aggregate& aggregate,
-                          std::string_view context) {
-    const ScalarVector x_power = powers(pp.index_bits + 1, x);
-    const linear_binary::PublicParameters linear_pp = linear_binary::setup(pp.group_ctx,
-        pp.ring_ctx, pp.u, pp.index_g);
-    if (!linear_binary::detail::verify_with_challenge(linear_pp, {proof.b}, proof.linear_binary,
-        x)) {
+                          std::string_view context,
+                          std::ostream* binary_encoding) {
+    aggregate.points.clear();
+    aggregate.scalars.clear();
+    if (!verify_bits(pp, proof, x, context, binary_encoding)) {
+        return false;
+    }
+    const auto x_power = powers(pp.index_bits + 1, x);
+    if (mode == Aggregation::Range) {
+        const auto scale = x_power.back().inv();
+        return verify_and_append(pp, statement, proof, weights, x_power, &scale,
+                                 aggregate.points, aggregate.scalars);
+    }
+    return verify_and_append(pp, statement, proof, weights, x_power, nullptr,
+                             aggregate.points, aggregate.scalars);
+}
+
+bool verify_bits(const PublicParameters& pp,
+                 const SelectionProof& proof,
+                 const ZnElement& x,
+                 std::string_view context,
+                 std::ostream* binary_encoding) {
+    const auto linear_pp = linear_binary::setup(pp.group_ctx, pp.ring_ctx, pp.u, pp.index_g);
+    if (!linear_binary::detail::verify_with_challenge(
+            linear_pp, {proof.b}, proof.linear_binary, x)) {
         return false;
     }
 
-    // Reuse the partial products in Equation (7)
-    // to evaluate all n polynomials for a given i in O(n) field operations.
-    const auto zero = pp.ring_ctx->get_zero();
+    // The bit proof for P depends only on the transcript through x.
+    // Equation (9) identifies these bits with the multiplicities of the indices.
+    const auto log_pp = logarithmic_parameters(pp);
+    return logarithmic_binary::detail::verify(log_pp, {proof.p, std::nullopt},
+                                               proof.logarithmic_binary, context, binary_encoding);
+}
+
+bool verify_and_append(const PublicParameters& pp,
+                       const Statement& statement,
+                       const SelectionProof& proof,
+                       const ScalarVector& weights,
+                       const ScalarVector& x_power,
+                       const ZnElement* factor,
+                       std::vector<const ECPoint*>& points,
+                       ScalarVector& scalars) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
     const auto m = pp.index_bits;
     const std::span<const ZnElement> responses = proof.linear_binary.f;
-    ScalarVector weighted(pp.statement_count, zero);
-    ScalarVector unweighted(pp.statement_count, zero);
+    if (!valid_dimensions(pp) || points.size() != scalars.size() ||
+        statement.commitments.size() != pp.statement_count || weights.size() != pp.threshold ||
+        responses.size() != pp.index_g.size() || proof.c_c.size() != m || proof.c_p.size() != m ||
+        x_power.size() != m + 1 || !ctx.scalars(x_power) || !ctx.scalars(weights) ||
+        (factor && !ctx.scalar(*factor))) {
+        return false;
+    }
+
+    // Reuse the partial products in Equation (7) to evaluate all n
+    // polynomials for a given i in O(n) field operations.
+    const auto& x = x_power[1];
+    const auto offset = scalars.size();
+    scalars.reserve(offset + pp.statement_count + m + 2);
+    ScalarVector selection_scalars;
+    selection_scalars.reserve(pp.statement_count + m + 2);
+    selection_scalars.resize(pp.statement_count, pp.ring_ctx->get_zero());
+
+    // Apply the factor of Equation (8) to the k weights before summing over i.
+    // Equation (9) still uses the unweighted polynomials at the original x.
     for (std::size_t i = 0; i < pp.threshold; ++i) {
-        const auto values = selector::selector_weights(responses.subspan(i * m, m), x);
+        auto weight = weights[i];
+        if (factor) {
+            weight *= *factor;
+        }
+        auto values = selector::selector_weights(responses.subspan(i * m, m), x);
         for (std::size_t j = 0; j < pp.statement_count; ++j) {
-            weighted[j] += weights[i] * values[j];
-            unweighted[j] += values[j];
+            selection_scalars[j] -= values[j];
+            values[j] *= weight;
+            if (i == 0) {
+                scalars.push_back(std::move(values[j]));
+            } else {
+                scalars[offset + j] += values[j];
+            }
         }
     }
 
@@ -349,51 +480,41 @@ bool verify_and_aggregate(const PublicParameters& pp,
     //
     //   x^m * (P + sum_j H_j) - sum_j (G_j + H_j)*sum_i p_{i,j}(x)
     //       + sum_d C_p[d]*x^d = u*z_p.
-    ScalarVector coefficients_g(pp.statement_count, zero);
-    ScalarVector coefficients_h(pp.statement_count, zero);
-    for (std::size_t j = 0; j < pp.statement_count; ++j) {
-        coefficients_g[j] = -unweighted[j];
-        coefficients_h[j] = x_power[pp.index_bits] - unweighted[j];
+    // Use the same n bases as C_p instead of two terms for each index.
+    const auto bases = selection_bases(pp);
+    ECPoint shifted = proof.p;
+    for (const auto& h : pp.vector_h) {
+        shifted.add_inplace(h);
     }
-    ScalarVector lower_x(x_power.begin(), x_power.end() - 1);
-    std::vector<const ECPoint*> selection_points(
-        2 * pp.statement_count + pp.index_bits + 2, nullptr);
-    ScalarVector selection_scalars = coefficients_g;
-    selection_scalars.insert(
-        selection_scalars.end(), coefficients_h.begin(), coefficients_h.end());
-    selection_scalars.insert(
-        selection_scalars.end(), lower_x.begin(), lower_x.end());
+    std::vector<const ECPoint*> selection_points;
+    selection_points.reserve(pp.statement_count + m + 2);
+    for (const auto& base : bases) {
+        selection_points.push_back(&base);
+    }
+    for (std::size_t d = 0; d < m; ++d) {
+        selection_points.push_back(&proof.c_p[d]);
+        selection_scalars.push_back(x_power[d]);
+    }
+    selection_points.push_back(&shifted);
     selection_scalars.push_back(x_power.back());
+    selection_points.push_back(&pp.u);
     selection_scalars.push_back(-proof.z_p);
-    for (std::size_t j = 0; j < pp.statement_count; ++j) {
-        selection_points[j] = &pp.vector_g[j];
-        selection_points[pp.statement_count + j] = &pp.vector_h[j];
-    }
-    for (std::size_t degree = 0; degree < pp.index_bits; ++degree) {
-        selection_points[2 * pp.statement_count + degree] = &proof.c_p[degree];
-    }
-    selection_points[selection_points.size() - 2] = &proof.p;
-    selection_points.back() = &pp.u;
     if (!ec_point_msm(selection_points, selection_scalars).is_at_infinity()) {
+        scalars.resize(offset);
         return false;
     }
 
-    // The preceding equation identifies the entries of s with the multiplicities of the indices.
-    // The bit proof now establishes distinctness.
-    const logarithmic_binary::PublicParameters log_pp = logarithmic_parameters(pp);
-    if (!logarithmic_binary::verify(log_pp, {proof.p}, proof.logarithmic_binary, context)) {
-        return false;
-    }
-
-    // Figure 4 checks the opening of this point directly.
-    // Figure 5 divides both the point and its blinding factor by x^m.
-    aggregate.scalars = std::move(weighted);
+    // Each correction term has coefficient -x^d times the same factor as C_j.
+    points.reserve(offset + pp.statement_count + m + 2);
     for (const auto& point : statement.commitments) {
-        aggregate.points.push_back(&point);
+        points.push_back(&point);
     }
-    for (std::size_t d = 0; d < pp.index_bits; ++d) {
-        aggregate.points.push_back(&proof.c_c[d]);
-        aggregate.scalars.push_back(-x_power[d]);
+    for (std::size_t d = 0; d < m; ++d) {
+        points.push_back(&proof.c_c[d]);
+        scalars.push_back(-x_power[d]);
+        if (factor) {
+            scalars.back() *= *factor;
+        }
     }
     return true;
 }
@@ -401,6 +522,7 @@ bool verify_and_aggregate(const PublicParameters& pp,
 } // namespace detail
 
 Proof initialize_proof(const PublicParameters& pp) {
+    require(detail::valid_parameters(pp), "invalid homogeneous Koon parameters");
     return {detail::initialize(pp), ZnElement(pp.ring_ctx), ZnElement(pp.ring_ctx)};
 }
 
@@ -455,10 +577,10 @@ Proof prove(const PublicParameters& pp,
 
     // For the proof of openings alone, blind both coefficients in the Pedersen commitment.
     // The response therefore contains both z_g and z_h.
-    detail::correct(pp, statement, weights, state, proof, true);
+    detail::correct(pp, statement, weights, state, proof, detail::Aggregation::Opening);
     const ZnElement x = final_round(transcript, pp, proof);
     proof.z_g = detail::respond(
-        pp, witness, std::move(state), weights, x, proof, transcript.str(), &proof.z_h);
+        pp, witness, std::move(state), weights, x, proof, transcript.view(), &proof.z_h);
     return proof;
 }
 
@@ -466,7 +588,9 @@ bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,
             std::string_view context) {
-    if (!detail::valid(pp, statement, proof)) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!detail::valid_parameters(pp) || !detail::valid(pp, statement, proof) ||
+        !ctx.scalar(proof.z_g) || !ctx.scalar(proof.z_h)) {
         return false;
     }
     std::ostringstream transcript;
@@ -475,7 +599,8 @@ bool verify(const PublicParameters& pp,
     const ZnElement x = final_round(transcript, pp, proof);
     detail::Aggregate aggregate;
     if (!detail::verify_and_aggregate(
-            pp, statement, proof, weights, x, aggregate, transcript.str())) {
+            pp, statement, proof, weights, x, detail::Aggregation::Opening, aggregate,
+            transcript.view())) {
         return false;
     }
 

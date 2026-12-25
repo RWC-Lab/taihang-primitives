@@ -193,7 +193,8 @@ IndexState commit_index(const auto& pp, const Statement& statement,
 }
 
 ZnElement respond_index(const auto& pp, const Witness& witness, IndexState&& state,
-                        const ZnElement& x, auto& proof, std::ostringstream& transcript) {
+                        const ZnElement& x, auto& proof, std::ostringstream& transcript,
+                        ZnElement* divisor = nullptr) {
     const auto m = pp.selector.rounds;
     const auto x_power = powers(m + 1, x);
     proof.linear_binary = linear::detail::respond(pp.index, state.index, std::move(state.bits), x);
@@ -207,6 +208,10 @@ ZnElement respond_index(const auto& pp, const Witness& witness, IndexState&& sta
         proof.z_s += state.beta[d] * x_power[d];
     }
     transcript << proof.linear_binary << proof.z_s;
+    if (divisor) {
+        *divisor = x_power.back();
+        return z_g;
+    }
     return z_g * x_power.back().inv();
 }
 
@@ -223,7 +228,8 @@ bool valid_index(const auto& pp, const Statement& statement, const auto& proof) 
 
 bool verify_index(const auto& pp, const Statement& statement, const auto& proof,
                   const ZnElement& x, std::vector<const ECPoint*>& points,
-                  ScalarVector& scalars, std::ostringstream& transcript) {
+                  ScalarVector& scalars, std::ostringstream& transcript,
+                  ZnElement* divisor = nullptr) {
     const auto& sp = pp.selector;
     const std::size_t n = sp.vector_length;
     const std::size_t m = sp.rounds;
@@ -238,31 +244,29 @@ bool verify_index(const auto& pp, const Statement& statement, const auto& proof,
     //   x^m*S - sum_j (G_j*p_j(x) + H_j*(p_j(x) - x^m))
     //         + sum_d C_s[d]*x^d = u*z_s.
     const auto x_power = powers(m + 1, x);
-    const auto normalization = x_power.back().inv();
     std::vector<const ECPoint*> link{&statement.selector.s, &sp.u};
     ScalarVector link_scalars{x_power.back(), -proof.z_s};
     link.reserve(2 * n + m + 2);
     link_scalars.reserve(2 * n + m + 2);
     points.reserve(n + m);
-    scalars.reserve(n + m);
 
-    // The first MSM checks the opening of S.
-    // The second uses the same p_j(x) to recover a commitment to the selected value.
-    const auto values = selector::selector_weights(proof.linear_binary.f, x);
+    // Check the opening of S and use the same p_j(x) for the terms of V
+    // in the range verification equation.
+    scalars = selector::selector_weights(proof.linear_binary.f, x);
+    scalars.reserve(n + m);
     for (std::size_t j = 0; j < n; ++j) {
-        const auto& value = values[j];
+        const auto& value = scalars[j];
         link.push_back(&sp.vector_g[j]);
         link.push_back(&sp.vector_h[j]);
         link_scalars.push_back(-value);
         link_scalars.push_back(x_power.back() - value);
         points.push_back(&statement.commitments[j]);
-        scalars.push_back(value * normalization);
     }
     for (std::size_t d = 0; d < m; ++d) {
         link.push_back(&proof.c_s[d]);
         link_scalars.push_back(x_power[d]);
         points.push_back(&proof.c_c[d]);
-        scalars.push_back(-x_power[d] * normalization);
+        scalars.push_back(-x_power[d]);
     }
     if (!ec_point_msm(link, link_scalars).is_at_infinity()) {
         return false;
@@ -270,18 +274,27 @@ bool verify_index(const auto& pp, const Statement& statement, const auto& proof,
 
     // Dividing sum_j p_j(x)*C_j - sum_d x^d*C_c[d] by x^m gives a
     // commitment to the selected value with blinding factor z_g/x^m.
+    // Bulletproofs++ includes x^m in its batch inversion.
+    if (divisor) {
+        *divisor = x_power.back();
+    } else {
+        const auto scale = x_power.back().inv();
+        for (auto& scalar : scalars) {
+            scalar *= scale;
+        }
+    }
     transcript << proof.linear_binary << proof.z_s;
     return true;
 }
 
 ScalarVector selection_weights(const BPPlusPlusParameters& pp, const Statement& statement,
                                const BPPlusPlusProof& proof, std::string_view context,
-                               std::ostringstream& transcript) {
+                               std::ostringstream& transcript, bpp::detail::FirstRound& first) {
     transcript.imbue(std::locale::classic());
-    transcript << "taihang/homogeneous-1oon-range/bp++/v1/";
+    transcript << "taihang/homogeneous-1oon-range/bp++/v2/";
     append_index(pp.selector, statement, proof, context, transcript);
     return bpp::detail::selection_weights(pp.range, pp.interval == Interval::Positive,
-                                         proof.range, transcript);
+                                         proof.range, transcript, &first);
 }
 
 } // namespace
@@ -430,13 +443,15 @@ BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
 
     // Fix C_L, C_O and both lists of correction terms before deriving x.
     std::ostringstream transcript;
-    const auto weights = selection_weights(pp, statement, proof, context, transcript);
+    bpp::detail::FirstRound first;
+    const auto weights = selection_weights(pp, statement, proof, context, transcript, first);
     require(!weights.empty(), "invalid homogeneous range parameters");
     const auto x = range_proofs::norm_linear::detail::challenge(
         transcript, *pp.selector.ring_ctx, "x");
-    const auto gamma = respond_index(pp, witness, std::move(index), x, proof, transcript);
-    bpp::detail::respond(pp.range, std::move(digits), positive, weights, gamma,
-                        proof.range, transcript.view());
+    ZnElement divisor;
+    const auto z_g = respond_index(pp, witness, std::move(index), x, proof, transcript, &divisor);
+    bpp::detail::respond_selected(pp.range, std::move(digits), positive, weights, z_g,
+                                  proof.range, transcript.view(), first, &divisor);
     return proof;
 }
 
@@ -448,7 +463,8 @@ bool verify(const BPPlusPlusParameters& pp,
         return false;
     }
     std::ostringstream transcript;
-    auto weights = selection_weights(pp, statement, proof, context, transcript);
+    bpp::detail::FirstRound first;
+    const auto weights = selection_weights(pp, statement, proof, context, transcript, first);
     if (weights.empty()) {
         return false;
     }
@@ -456,14 +472,14 @@ bool verify(const BPPlusPlusParameters& pp,
         transcript, *pp.selector.ring_ctx, "x");
     std::vector<const ECPoint*> points;
     ScalarVector scalars;
-    if (!verify_index(pp, statement, proof, x, points, scalars, transcript)) {
+    ZnElement divisor;
+    if (!verify_index(pp, statement, proof, x, points, scalars, transcript, &divisor)) {
         return false;
     }
 
-    // Use the point recovered from the selector equation as the input commitment.
-    // The proof does not contain a separate copy of this point.
-    return bpp::detail::verify_embedded(pp.range, pp.interval == Interval::Positive,
-        {ec_point_msm(points, scalars), std::move(weights)}, proof.range, transcript.view());
+    // Include the terms of G/x^m directly in the norm equation.
+    return bpp::detail::verify_selected(pp.range, pp.interval == Interval::Positive,
+        points, scalars, weights, proof.range, transcript.view(), first, &divisor);
 }
 
 } // namespace taihang::zkp::koon::homogeneous_1oon_range

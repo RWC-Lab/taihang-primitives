@@ -5,6 +5,7 @@
 
 #include <taihang/zkp/range_proofs/norm_linear_proof.hpp>
 
+#include <openssl/evp.h>
 #include <openssl/obj_mac.h>
 
 #include <algorithm>
@@ -363,8 +364,45 @@ Proof initialize_proof(const PublicParameters& pp) {
     return detail::initialize_proof(pp, pp.vector_g.size());
 }
 
-ZnElement detail::challenge(std::ostringstream& transcript, const Zn& ring,
-                            std::string_view label, unsigned excluded_negatives) {
+// Taihang's one-shot hash and the incremental transcript use the same provider.
+// EVP_MD_CTX_copy_ex leaves the running state available for the next round.
+struct detail::Transcript::State {
+    using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+    Context running{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    Context snapshot{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    std::size_t offset = 0;
+
+    State() {
+        const auto* md = kDefaultHash == cryptohash::Provider::SHA256 ? EVP_sha256() : EVP_sm3();
+        TAIHANG_CHECK(running && snapshot && EVP_DigestInit_ex(running.get(), md, nullptr) == 1,
+                      "Cannot initialize the Bulletproofs++ transcript");
+    }
+
+    BigInt digest(std::string_view bytes) {
+        const auto suffix = bytes.substr(offset);
+        std::uint8_t output[cryptohash::kDigestOutputLen];
+        unsigned length = 0;
+        TAIHANG_CHECK(EVP_DigestUpdate(running.get(), suffix.data(), suffix.size()) == 1 &&
+                      EVP_MD_CTX_copy_ex(snapshot.get(), running.get()) == 1 &&
+                      EVP_DigestFinal_ex(snapshot.get(), output, &length) == 1 &&
+                      length == sizeof(output), "Cannot hash the Bulletproofs++ transcript");
+        offset = bytes.size();
+        BigInt result;
+        result.from_bytes(output, length);
+        return result;
+    }
+};
+
+detail::Transcript::Transcript(std::ostringstream& stream, const Zn& ring)
+    : stream(stream), ring(ring), state(std::make_unique<State>()) {}
+
+detail::Transcript::~Transcript() = default;
+
+namespace {
+
+ZnElement derive_challenge(std::ostringstream& transcript, const Zn& ring,
+                           std::string_view label, unsigned excluded_negatives,
+                           const auto& hash_transcript) {
     // Rejection sampling gives a uniform scalar in the specified domain.
     // For alpha, exclude all public poles -j, including zero.
     transcript << '/' << label << '/';
@@ -372,14 +410,30 @@ ZnElement detail::challenge(std::ostringstream& transcript, const Zn& ring,
     if (upper.get_bit_length() != 256) {
         throw std::invalid_argument("expected the P-256 scalar field");
     }
-    auto digest = hash_to_bigint(transcript.str());
+    auto digest = hash_transcript();
     while (digest.is_zero() || digest >= upper) {
         transcript << '/';
-        digest = hash_to_bigint(transcript.str());
+        digest = hash_transcript();
     }
     const ZnElement result(ring, digest);
     transcript << result;
     return result;
+}
+
+} // namespace
+
+ZnElement detail::Transcript::challenge(std::string_view label, unsigned excluded_negatives) {
+    return derive_challenge(stream, ring, label, excluded_negatives, [&] {
+        return state->digest(stream.view());
+    });
+}
+
+ZnElement detail::challenge(std::ostringstream& transcript, const Zn& ring,
+                            std::string_view label, unsigned excluded_negatives) {
+    return derive_challenge(transcript, ring, label, excluded_negatives, [&] {
+        const auto bytes = transcript.view();
+        return hash_to_bigint(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    });
 }
 
 std::istream& detail::read_point(std::istream& is, ECPoint& point) {
@@ -458,6 +512,7 @@ Proof detail::prove_embedded(const PublicParameters& pp,
 
     std::ostringstream transcript;
     transcript << parent_context;
+    Transcript rounds(transcript, *pp.ring_ctx);
     const auto one = pp.ring_ctx->get_one();
     Basis g{pp.vector_g, witness.n.size(), {one}, {}};
     Basis h{pp.vector_h, witness.l.size(), {one}, {}};
@@ -472,7 +527,7 @@ Proof detail::prove_embedded(const PublicParameters& pp,
         transcript << x << r;
         proof.x[i] = std::move(x);
         proof.r[i] = std::move(r);
-        const auto gamma = challenge(transcript, *pp.ring_ctx, "gamma");
+        const auto gamma = rounds.challenge("gamma");
 
         // G' = rho*G_even + gamma*G_odd.
         // Its opening uses the inverse factor on n_even.
@@ -500,17 +555,34 @@ bool detail::verify_embedded(const PublicParameters& pp,
                              const ZnElement& p_s, const ScalarVector& p_n,
                              std::vector<const ECPoint*> points, ScalarVector scalars,
                              const Proof& proof, std::string_view parent_context) {
+    if (!std::all_of(points.begin(), points.end(), [&](const ECPoint* point) {
+            return point && valid_point(*point, pp.group_ctx.get());
+        })) {
+        return false;
+    }
+    return verify_with_checked_points(pp, c, rho, p_s, p_n, std::move(points),
+                                      std::move(scalars), proof, parent_context);
+}
+
+bool detail::verify_with_checked_points(const PublicParameters& pp,
+                                        const ScalarVector& c, const ZnElement& rho,
+                                        const ZnElement& p_s, const ScalarVector& p_n,
+                                        std::vector<const ECPoint*> points, ScalarVector scalars,
+                                        const Proof& proof, std::string_view parent_context) {
+    // The parent checked the points of C. Check the group of each reference
+    // and the curve membership of the folding commitments X and R.
     const auto* ring = pp.ring_ctx.get();
     if (points.size() != scalars.size() || !valid_inputs(pp, p_n.size(), c, rho) ||
         !valid_scalar(p_s, ring) || !valid_scalars(p_n, ring) || !valid_scalars(scalars, ring) ||
         !std::all_of(points.begin(), points.end(), [&](const ECPoint* point) {
-            return point && valid_point(*point, pp.group_ctx.get());
+            return point && point->pt_ptr && point->group_ctx == pp.group_ctx.get();
         }) || !valid_proof(pp, p_n.size(), proof)) {
         return false;
     }
 
     std::ostringstream transcript;
     transcript << parent_context;
+    Transcript rounds(transcript, *pp.ring_ctx);
     const auto one = pp.ring_ctx->get_one();
     ScalarVector g_weights{one}, h_weights{one};
     auto root = rho;
@@ -521,7 +593,7 @@ bool detail::verify_embedded(const PublicParameters& pp,
     // Expand the generator coefficients on the original basis as in Eq. (26).
     for (std::size_t i = 0; i < proof.x.size(); ++i) {
         transcript << proof.x[i] << proof.r[i];
-        const auto gamma = challenge(transcript, *pp.ring_ctx, "gamma");
+        const auto gamma = rounds.challenge("gamma");
         points.push_back(&proof.x[i]);
         scalars.push_back(gamma);
         points.push_back(&proof.r[i]);

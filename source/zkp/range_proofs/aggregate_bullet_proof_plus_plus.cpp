@@ -17,16 +17,21 @@ namespace taihang::zkp::range_proofs::aggregate_bulletproof_plus_plus {
 namespace {
 
 namespace bpp = bulletproof_plus_plus;
+using detail::FirstRound;
 using detail::ScalarVector;
 using norm_linear::detail::challenge;
 
 // Count columns in one row. To prove positivity, allocate a second row for v_j - 1.
-bool valid_dimensions(const PublicParameters& pp, bool positive) {
+bool valid_count(const PublicParameters& pp, bool positive) {
     const auto& p = pp.circuit;
     return pp.value_count > 0 &&
            pp.value_count <= std::numeric_limits<std::size_t>::max() / 2 &&
-           p.max_aggregation == pp.value_count * (positive ? 2 : 1) &&
-           bpp::detail::valid_parameters(p, p.max_aggregation);
+           p.max_aggregation == pp.value_count * (positive ? 2 : 1);
+}
+
+bool valid_dimensions(const PublicParameters& pp, bool positive) {
+    return valid_count(pp, positive) &&
+           bpp::detail::valid_parameters(pp.circuit, pp.circuit.max_aggregation);
 }
 
 bool valid_point(const ECPoint& point, const PublicParameters& pp) {
@@ -38,23 +43,50 @@ bool valid_scalar(const ZnElement& x, const PublicParameters& pp) {
            x.value.is_non_negative() && x.value < pp.circuit.ring_ctx->modulus;
 }
 
-bool valid_statement(const PublicParameters& pp, bool positive, const Statement& statement) {
-    return valid_dimensions(pp, positive) && valid_point(statement.aggregate, pp) &&
-           statement.weights.size() == pp.value_count &&
-           std::all_of(statement.weights.begin(), statement.weights.end(), [&](const ZnElement& w) {
+bool valid_weights(const PublicParameters& pp, const ScalarVector& weights) {
+    return weights.size() == pp.value_count &&
+           std::all_of(weights.begin(), weights.end(), [&](const ZnElement& w) {
                return valid_scalar(w, pp) && !w.value.is_zero();
            });
+}
+
+bool valid_statement(const PublicParameters& pp, bool positive, const Statement& statement,
+                     const FirstRound* first) {
+    return (first ? valid_count(pp, positive) : valid_dimensions(pp, positive)) &&
+           valid_point(statement.aggregate, pp) && valid_weights(pp, statement.weights);
 }
 
 // The public, delayed and selected aggregates have different transcripts.
 // Include the length of the calling protocol's context since it may contain binary data.
 void append_parameters(std::ostringstream& out, const PublicParameters& pp,
-                       std::string_view mode, std::string_view context) {
+                       std::string_view mode, std::string_view context,
+                       const FirstRound* first = nullptr) {
     const auto& p = pp.circuit;
     out.imbue(std::locale::classic());
     out << "taihang/aggregate-bulletproof-plus-plus/v1/P-256/" << mode << '/'
         << p.range_bits << '/' << pp.value_count << '/' << p.max_aggregation << '/'
-        << context.size() << '/' << context << p.g << p.h;
+        << context.size() << '/' << context;
+    if (first) {
+        out << first->bases();
+    } else {
+        out << p.g << p.h;
+    }
+}
+
+// The index commitments, corrections and responses determine V before alpha.
+// Bind the complete selection transcript in a domain distinct from an explicit V.
+bool bind_selection(std::ostringstream& out, const PublicParameters& pp, bool positive,
+                    const ScalarVector& weights, const Proof& proof,
+                    std::string_view context, const FirstRound& first) {
+    if (context.empty() || !valid_count(pp, positive) || !first.matches(pp.circuit, proof) ||
+        !valid_weights(pp, weights)) {
+        return false;
+    }
+    append_parameters(out, pp, "selected-linear", context, &first);
+    for (const auto& w : weights) {
+        out << w;
+    }
+    return true;
 }
 
 // Use first*z^j for column j. The initial power depends on the calling protocol.
@@ -94,7 +126,11 @@ ZnElement dot(const PublicParameters& pp, const ScalarVector& weights, const Sca
 
 ECPoint commitment(const PublicParameters& pp, const ScalarVector& weights,
                    const ScalarVector& values, const ZnElement& randomness) {
-    return pp.circuit.g * randomness + pp.circuit.h * dot(pp, weights, values);
+    // Both scalars come from the opening. Use the single-scalar interface
+    // for each base, including the fixed-base path when g is the generator.
+    auto v = pp.circuit.g * randomness;
+    v.add_inplace(pp.circuit.h * dot(pp, weights, values));
+    return v;
 }
 
 // The positive interval uses two value rows. Both decompositions are fixed before z.
@@ -102,8 +138,8 @@ ECPoint commitment(const PublicParameters& pp, const ScalarVector& weights,
 // After C_R the independent challenge lambda combines these two rows as in Eq. (21).
 bpp::Statement bind(std::ostringstream& out, const PublicParameters& pp,
                    const Statement& statement, bool positive,
-                   std::string_view mode, std::string_view context) {
-    append_parameters(out, pp, mode, context);
+                   std::string_view mode, std::string_view context, const FirstRound* first) {
+    append_parameters(out, pp, mode, context, first);
     for (const auto& w : statement.weights) {
         out << w;
     }
@@ -121,30 +157,34 @@ bpp::Statement bind(std::ostringstream& out, const PublicParameters& pp,
 
 void finish(const PublicParameters& pp, const Statement& statement,
             detail::ProverState&& state, const ZnElement& randomness,
-            bool positive, Proof& proof, std::string_view mode, std::string_view context) {
-    if (!valid_statement(pp, positive, statement) || !valid_scalar(randomness, pp)) {
+            bool positive, Proof& proof, std::string_view mode, std::string_view context,
+            const FirstRound* first = nullptr) {
+    if (!valid_statement(pp, positive, statement, first) || !valid_scalar(randomness, pp)) {
         throw std::invalid_argument("invalid aggregate Bulletproofs++ opening");
     }
     std::ostringstream transcript;
-    const auto inputs = bind(transcript, pp, statement, positive, mode, context);
+    const auto inputs = bind(transcript, pp, statement, positive, mode, context, first);
 
     // Subtracting h*sum_j w_j changes the committed value and leaves the blinding factor unchanged.
     const bpp::Witness opening{ScalarVector(inputs.commitments.size(), randomness),
                               std::move(state.values)};
     bpp::detail::respond(pp.circuit, inputs, opening, statement.weights,
-                        std::move(state.digits), proof, transcript);
+                        std::move(state.digits), proof, transcript, first);
 }
 
 bool check(const PublicParameters& pp, const Statement& statement, bool positive,
-           const Proof& proof, std::string_view mode, std::string_view context) {
-    if (!valid_statement(pp, positive, statement)) {
+           const Proof& proof, std::string_view mode, std::string_view context,
+           const FirstRound* first = nullptr) {
+    if ((first && !first->matches(pp.circuit, proof)) ||
+        !valid_statement(pp, positive, statement, first)) {
         return false;
     }
 
     // Reconstruct the same input commitments and row weights before checking the norm argument.
     std::ostringstream transcript;
-    const auto inputs = bind(transcript, pp, statement, positive, mode, context);
-    return bpp::detail::verify_embedded(pp.circuit, inputs, statement.weights, proof, transcript);
+    const auto inputs = bind(transcript, pp, statement, positive, mode, context, first);
+    return bpp::detail::verify_embedded(pp.circuit, inputs, statement.weights, proof,
+                                        transcript, first);
 }
 
 } // namespace
@@ -166,7 +206,7 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group,
 
 // The length of the norm vector depends on the number of digits in both rows.
 Proof initialize_proof(const PublicParameters& pp) {
-    if (!valid_dimensions(pp, false) && !valid_dimensions(pp, true)) {
+    if (!valid_count(pp, false) && !valid_count(pp, true)) {
         throw std::invalid_argument("invalid aggregate Bulletproofs++ dimensions");
     }
     return bpp::initialize_proof(pp.circuit, pp.circuit.max_aggregation);
@@ -290,7 +330,8 @@ ProverState prepare(const PublicParameters& pp,
                     const ScalarVector& values,
                     bool positive,
                     Proof& proof) {
-    if (!valid_dimensions(pp, positive) || values.size() != pp.value_count) {
+    // The circuit prover checks all active generators before committing.
+    if (!valid_count(pp, positive) || !pp.circuit.ring_ctx || values.size() != pp.value_count) {
         throw std::invalid_argument("invalid number of values in aggregate Bulletproofs++");
     }
 
@@ -317,15 +358,24 @@ ProverState prepare(const PublicParameters& pp,
 }
 
 ScalarVector selection_weights(const PublicParameters& pp, bool positive,
-                               const Proof& proof, std::ostringstream& transcript) {
-    if (!valid_dimensions(pp, positive) || !valid_point(proof.c_l, pp) ||
-        !valid_point(proof.c_o, pp)) {
-        return {};
+                               const Proof& proof, std::ostringstream& transcript,
+                               FirstRound* first) {
+    // Both the selection challenge z and the reciprocal challenge alpha
+    // bind the same encodings of g, h, C_L and C_O.
+    if (first) {
+        if (!valid_count(pp, positive) || !first->initialize(pp.circuit, proof)) {
+            return {};
+        }
+        append_parameters(transcript, pp, "selection", {}, first);
+        transcript << first->commitments();
+    } else {
+        if (!valid_dimensions(pp, positive) || !valid_point(proof.c_l, pp) ||
+            !valid_point(proof.c_o, pp)) {
+            return {};
+        }
+        append_parameters(transcript, pp, "selection", {});
+        transcript << proof.c_l << proof.c_o;
     }
-    // The caller has already appended the index commitments.
-    // Append the digit commitments before deriving the common weights 1, z, ..., z^(k-1).
-    append_parameters(transcript, pp, "selection", {});
-    transcript << proof.c_l << proof.c_o;
     const auto& ring = *pp.circuit.ring_ctx;
     const auto z = challenge(transcript, ring, "z");
     return powers(pp, z, ring.get_one());
@@ -337,28 +387,92 @@ void respond(const PublicParameters& pp,
              const ScalarVector& weights,
              const ZnElement& randomness,
              Proof& proof,
-             std::string_view context) {
-    if (!valid_dimensions(pp, positive) || weights.size() != pp.value_count ||
+             std::string_view context,
+             const FirstRound* first) {
+    if ((first && !first->matches(pp.circuit, proof)) ||
+        !(first ? valid_count(pp, positive) : valid_dimensions(pp, positive)) ||
+        !valid_weights(pp, weights) ||
         state.values.size() != pp.circuit.max_aggregation || !valid_scalar(randomness, pp) ||
         !std::all_of(state.values.begin(), state.values.end(),
-                     [&](const ZnElement& v) { return valid_scalar(v, pp); }) ||
-        !std::all_of(weights.begin(), weights.end(), [&](const ZnElement& w) {
-            return valid_scalar(w, pp) && !w.value.is_zero();
-        })) {
+                     [&](const ZnElement& v) { return valid_scalar(v, pp); })) {
         throw std::invalid_argument("invalid selection opening");
     }
     // The verifier recovers V from the index polynomials. No extra point is sent.
     const auto v = commitment(pp, weights, state.values, randomness);
-    finish(pp, {v, weights}, std::move(state), randomness, positive, proof, "selected", context);
+    finish(pp, {v, weights}, std::move(state), randomness, positive, proof, "selected",
+           context, first);
 }
 
 bool verify_embedded(const PublicParameters& pp,
                      bool positive,
                      const Statement& statement,
                      const Proof& proof,
-                     std::string_view context) {
+                     std::string_view context,
+                     const FirstRound* first) {
     // Use the V recovered by the calling protocol in exactly the same transcript as in respond().
-    return check(pp, statement, positive, proof, "selected", context);
+    return check(pp, statement, positive, proof, "selected", context, first);
+}
+
+void respond_selected(const PublicParameters& pp,
+                      ProverState&& state,
+                      bool positive,
+                      const ScalarVector& weights,
+                      const ZnElement& randomness,
+                      Proof& proof,
+                      std::string_view context,
+                      const FirstRound& first,
+                      const ZnElement* divisor) {
+    std::ostringstream transcript;
+    if (!bind_selection(transcript, pp, positive, weights, proof, context, first) ||
+        !valid_scalar(randomness, pp)) {
+        throw std::invalid_argument("invalid selection opening");
+    }
+
+    // The selection response supplies the opening of V. Subtracting h*sum_j w_j
+    // for the second row leaves its blinding factor unchanged.
+    const bpp::Witness opening{ScalarVector(positive ? 2 : 1, randomness),
+                               std::move(state.values)};
+    bpp::detail::respond_selected(pp.circuit, opening, weights, std::move(state.digits),
+                                 proof, transcript, first, divisor);
+}
+
+bool verify_selected(const PublicParameters& pp,
+                     bool positive,
+                     const Selection& selection,
+                     const ScalarVector& weights,
+                     const Proof& proof,
+                     std::string_view context,
+                     const FirstRound& first) {
+    std::ostringstream transcript;
+    return bind_selection(transcript, pp, positive, weights, proof, context, first) &&
+           bpp::detail::verify_selected(pp.circuit, selection, weights, proof,
+                                        transcript, first);
+}
+
+bool verify_selected(const PublicParameters& pp,
+                     bool positive,
+                     const std::vector<const ECPoint*>& points,
+                     const ScalarVector& scalars,
+                     const ScalarVector& weights,
+                     const Proof& proof,
+                     std::string_view context,
+                     const FirstRound& first,
+                     const ZnElement* divisor) {
+    if (!pp.circuit.ring_ctx || points.empty() || points.size() != scalars.size() ||
+        !std::all_of(scalars.begin(), scalars.end(),
+                     [&](const ZnElement& a) { return valid_scalar(a, pp); })) {
+        return false;
+    }
+    const auto append = [&](const ZnElement& scale, auto& bases, auto& coefficients) {
+        bases.insert(bases.end(), points.begin(), points.end());
+        coefficients.reserve(coefficients.size() + scalars.size());
+        for (const auto& scalar : scalars) {
+            coefficients.push_back(scale * scalar);
+        }
+        return true;
+    };
+    const Selection selection{divisor ? *divisor : pp.circuit.ring_ctx->get_one(), append};
+    return verify_selected(pp, positive, selection, weights, proof, context, first);
 }
 
 } // namespace detail

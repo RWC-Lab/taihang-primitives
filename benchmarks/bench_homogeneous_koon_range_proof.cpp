@@ -4,27 +4,33 @@
  *
  * Each of the k committed values lies in [0, 2^32).
  * Setup, witness generation, and statement construction
- * are outside the timed region.
+ * are outside the timed region. With --paired, compare Table 3 costs
+ * on the same commitments using one thread and median running times.
  *****************************************************************************/
 
 #include <omp.h>
 #include <openssl/obj_mac.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <taihang/common/config.hpp>
 #include <taihang/system/cpu.hpp>
+#include <taihang/zkp/range_proofs/bullet_proof.hpp>
+#include <taihang/zkp/range_proofs/bullet_proof_plus_plus.hpp>
 #include <taihang/zkp/k_out_of_n_protocols/homogeneous_koon_range_proof.hpp>
 
 namespace {
@@ -140,16 +146,150 @@ Result measure(const protocol::PublicParameters& pp,
     return {prove_ms / samples, verify_ms / samples, stream.view().size()};
 }
 
+// Use the current thread's CPU time for short single-thread measurements.
+// Platforms without a thread CPU clock report elapsed time instead.
+double now_ms() {
+#ifdef CLOCK_THREAD_CPUTIME_ID
+    timespec t{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) != 0) {
+        throw std::runtime_error("cannot read thread CPU time");
+    }
+    return 1000.0 * t.tv_sec + 1e-6 * t.tv_nsec;
+#else
+    return Milliseconds(Clock::now().time_since_epoch()).count();
+#endif
+}
+
+struct Samples {
+    std::vector<double> prover;
+    std::vector<double> verifier;
+    std::size_t bytes = 0;
+
+    void measure(const auto& pp, const auto& statement, const auto& witness, bool record) {
+        const double start = now_ms();
+        const auto proof = prove(pp, statement, witness, kContext);
+        const double generated = now_ms();
+        const bool accepted = verify(pp, statement, proof, kContext);
+        const double verified = now_ms();
+        if (!accepted) {
+            throw std::runtime_error("paired proof verification failed");
+        }
+        if (record) {
+            prover.push_back(generated - start);
+            verifier.push_back(verified - generated);
+            if (bytes == 0) {
+                std::ostringstream out;
+                if (!(out << proof)) {
+                    throw std::runtime_error("paired proof serialization failed");
+                }
+                bytes = out.view().size();
+            }
+        }
+    }
+
+    Result result() {
+        const auto median = [](std::vector<double>& values) {
+            std::sort(values.begin(), values.end());
+            const auto n = values.size();
+            return (values[(n - 1) / 2] + values[n / 2]) / 2;
+        };
+        return {median(prover), median(verifier), bytes};
+    }
+};
+
+// Table 3. H proves knowledge of the k openings, R bounds their values,
+// and C proves the combined statement. The three costs exclude setup and encoding.
+void compare_ranges(std::size_t n, std::size_t k, std::size_t iterations, std::size_t warmups) {
+    namespace bp = zkp::range_proofs::bulletproof;
+    namespace bpp = zkp::range_proofs::bulletproof_plus_plus;
+    const auto range = bp::setup(kCurveId, kRangeBits, k);
+    const auto combined = protocol::setup(range.group_ctx, range.ring_ctx,
+                                          range.g, range.h, n, k, kRangeBits);
+    const auto plus = protocol::setup_bp_plus_plus(range.group_ctx, range.ring_ctx,
+                                                   range.g, range.h, n, k, kRangeBits);
+    const auto inputs = make_workload(combined);
+    bp::Statement values;
+    for (const auto index : inputs.witness.indices) {
+        values.commitments.push_back(inputs.statement.commitments[index]);
+    }
+    const bp::Witness openings{inputs.witness.randomness, inputs.witness.values};
+    const bpp::Statement plus_values{values.commitments};
+    const bpp::Witness plus_openings{inputs.witness.randomness, inputs.witness.values};
+
+    // Rotate the first operation each round. Both comparisons use the same H.
+    std::array<Samples, 5> samples;
+    const auto run = [&](std::size_t count, bool record) {
+        for (std::size_t i = 0; i < count; ++i) {
+            for (std::size_t j = 0; j < samples.size(); ++j) {
+                switch ((i + j) % samples.size()) {
+                case 0:
+                    samples[0].measure(combined.subset, inputs.statement, inputs.witness, record);
+                    break;
+                case 1:
+                    samples[1].measure(range, values, openings, record);
+                    break;
+                case 2:
+                    samples[2].measure(combined, inputs.statement, inputs.witness, record);
+                    break;
+                case 3:
+                    samples[3].measure(plus.range.circuit, plus_values, plus_openings, record);
+                    break;
+                case 4:
+                    samples[4].measure(plus, inputs.statement, inputs.witness, record);
+                    break;
+                }
+            }
+        }
+    };
+    run(warmups, false);
+    run(iterations, true);
+
+    const auto h = samples[0].result();
+    const auto report = [&](std::string_view name, const Result& r, const Result& c) {
+        std::cout << name << ',' << n << ',' << k << ',' << iterations << ',' << warmups;
+        const auto row = [](auto a, auto b, auto total) {
+            std::cout << ',' << a << ',' << b << ',' << total << ','
+                      << static_cast<double>(total) / (a + b);
+        };
+        row(h.prove_ms, r.prove_ms, c.prove_ms);
+        row(h.verify_ms, r.verify_ms, c.verify_ms);
+        row(h.proof_bytes, r.proof_bytes, c.proof_bytes);
+        std::cout << ",PASS\n";
+    };
+    report("BP", samples[1].result(), samples[2].result());
+    report("BP++", samples[3].result(), samples[4].result());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 3) {
-        std::cerr << "Usage: " << argv[0] << " [iterations] [warmups]\n";
+    const bool paired = argc > 1 && std::string_view(argv[1]) == "--paired";
+    const int first = paired ? 2 : 1;
+    if (argc > first + 2) {
+        std::cerr << "Usage: " << argv[0] << " [--paired] [iterations] [warmups]\n";
         return EXIT_FAILURE;
     }
     try {
-        const auto iterations = argc > 1 ? parse_count(argv[1], false) : 10;
-        const auto warmups = argc > 2 ? parse_count(argv[2], true) : 1;
+        const auto iterations = argc > first ? parse_count(argv[first], false) : 10;
+        const auto warmups = argc > first + 1 ? parse_count(argv[first + 1], true) : 1;
+        if (paired) {
+            set_threads(1);
+#ifdef CLOCK_THREAD_CPUTIME_ID
+            std::cerr << "Table 3: median thread CPU time (ms)\n";
+#else
+            std::cerr << "Table 3: median elapsed time (ms)\n";
+#endif
+            std::cout << std::fixed << std::setprecision(6)
+                      << "protocol,n,k,iterations,warmups,H_prove_ms,R_prove_ms,C_prove_ms,"
+                         "prove_rate,H_verify_ms,R_verify_ms,C_verify_ms,verify_rate,"
+                         "H_bytes,R_bytes,C_bytes,size_rate,result\n";
+            for (const auto n : kStatementCounts) {
+                for (const auto k : kThresholds) {
+                    compare_ranges(n, k, iterations, warmups);
+                }
+            }
+            return EXIT_SUCCESS;
+        }
         std::cout << "Taihang Homogeneous Koon Range benchmark on P-256\n"
                   << "Openings and a 32-bit range proof for each selected value\n"
                   << "Physical CPU cores  " << system::get_physical_core_count() << '\n'

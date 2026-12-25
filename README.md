@@ -73,6 +73,11 @@ multiples of four. `bulletproof_plus_plus` takes one Pedersen commitment
 per value. `aggregate_bulletproof_plus_plus` takes a single commitment to
 a weighted sum. The homogeneous and heterogeneous k-out-of-n range proofs
 provide `setup()` for Bulletproofs and `setup_bp_plus_plus()` for Bulletproofs++.
+In the homogeneous k-out-of-n and 1-out-of-n range proofs, both verifiers
+substitute the index polynomials directly into the range proof equation.
+Version 2 of the homogeneous Bulletproofs++ transcript binds the selection
+proof in place of the encoded aggregate commitment. Version 1 proofs have
+the same size but require regeneration.
 
 Proof APIs use explicit `PublicParameters`, `Statement`, `Witness`, and `Proof`
 types. Fiat-Shamir proofs use Taihang's default cryptographic hash and accept
@@ -169,6 +174,7 @@ executable directly from the build directory, for example:
 ```bash
 ./build-release/bench_bullet_proof
 ./build-release/bench_bullet_proof_plus_plus 10 1 32 8 1 both
+./build-release/bench_homogeneous_koon_range_proof --paired 25 2
 ./build-release/bench_partial_knowledge 1 16 3
 ./build-release/bench_alsz_ote
 ```
@@ -178,6 +184,15 @@ bit length, number of commitments, thread count, and protocol (`BP`, `BP++`,
 or `both`). The default `both` uses the same commitments for both proofs.
 For Bulletproofs the bit length and commitment count must be powers of two.
 Run each protocol in a separate process to compare peak resident memory.
+
+`bench_homogeneous_koon_range_proof --paired` accepts the iteration count and
+warm-up count. It runs the Table 3 comparison on one thread, rotating the
+order of the proofs on the same commitments. H denotes the homogeneous
+k-out-of-n proof, R the range proof (BP or BP++), and C the combined proof.
+Each rate is C / (H + R), using median times or serialized sizes in bytes.
+The program reports the clock used on standard error and writes CSV to
+standard output.
+
 `bench_partial_knowledge` accepts the iteration count, n, and k.
 
 Benchmarks report implementation throughput or latency, not protocol security.

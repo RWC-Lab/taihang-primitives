@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -340,6 +341,146 @@ TEST_F(AggregateBulletProofPlusPlusTest, ChecksTheTwoValueRowsWithOneFoldingArgu
     EXPECT_EQ(proof.norm.n.size(), 4u);
 }
 
+TEST_F(AggregateBulletProofPlusPlusTest, SelectedTermsGiveTheSameEquationAsExplicitRows) {
+    for (const bool positive : {false, true}) {
+        SCOPED_TRACE(positive);
+        const auto params = range::detail::setup_selection(
+            p.group_ctx, p.ring_ctx, p.g, p.h, 12, 3, positive);
+        witness.values[0] = scalar(positive ? 1 : 0);
+        range::Proof proof;
+        auto state = range::detail::prepare(params, witness.values, positive, proof);
+
+        // Model the selection equation V = sum_j w_j*C_j - 5*g.
+        std::ostringstream parent;
+        std::vector<ECPoint> commitments;
+        for (std::size_t j = 0; j < params.value_count; ++j) {
+            commitments.push_back(p.g * randomness[j] + p.h * witness.values[j]);
+            parent << commitments.back();
+        }
+        range::detail::FirstRound first;
+        const auto w = range::detail::selection_weights(params, positive, proof, parent, &first);
+        ASSERT_EQ(w.size(), params.value_count);
+        const auto correction = scalar(5);
+        parent << correction;
+        auto gamma = -correction;
+        auto v = p.g * gamma;
+        auto sum = scalar(0);
+        for (std::size_t j = 0; j < w.size(); ++j) {
+            gamma += w[j] * randomness[j];
+            v.add_inplace(commitments[j] * w[j]);
+            sum += w[j];
+        }
+        // The index proof supplies z_g and x^m separately. Check the resulting
+        // argument against the explicit opening gamma = z_g / x^m below.
+        const auto divisor = scalar(343);
+        const auto z_g = gamma * divisor;
+        range::detail::respond_selected(params, std::move(state), positive, w, z_g,
+                                        proof, parent.view(), first, &divisor);
+        const std::vector<const ECPoint*> points{
+            &commitments[0], &commitments[1], &commitments[2], &p.g};
+        const std::vector<ZnElement> scalars{w[0], w[1], w[2], -correction};
+        ASSERT_TRUE(range::detail::verify_selected(
+            params, positive, points, scalars, w, proof, parent.view(), first));
+
+        // G = x^m V has the same opening after division by x^m. For the
+        // positive interval only G is divided, whereas the shift is h*sum_j w_j.
+        auto scaled = scalars;
+        for (auto& a : scaled) {
+            a *= divisor;
+        }
+        EXPECT_TRUE(range::detail::verify_selected(
+            params, positive, points, scaled, w, proof, parent.view(), first, &divisor));
+        EXPECT_FALSE(range::detail::verify_selected(
+            params, positive, points, scalars, w, proof, parent.view(), first, &divisor));
+
+        // Check Eq. (25) independently with one explicit point per row.
+        // The reciprocal challenge must still use the selection transcript.
+        bpp::Statement rows{{v}};
+        if (positive) {
+            rows.commitments.push_back(v - p.h * sum);
+        }
+        std::ostringstream transcript;
+        transcript.imbue(std::locale::classic());
+        transcript << "taihang/aggregate-bulletproof-plus-plus/v1/P-256/selected-linear/"
+                   << "12/3/" << params.circuit.max_aggregation << '/'
+                   << parent.view().size() << '/' << parent.view() << p.g << p.h;
+        for (const auto& weight : w) {
+            transcript << weight;
+        }
+        EXPECT_TRUE(bpp::detail::verify_embedded(params.circuit, rows, w, proof, transcript));
+        EXPECT_FALSE(range::detail::verify_embedded(
+            params, positive, {v, w}, proof, parent.view(), &first));
+        EXPECT_FALSE(range::detail::verify_selected(
+            params, positive, points, scalars, w, proof, "other", first));
+        EXPECT_FALSE(range::detail::verify_selected(
+            params, !positive, points, scalars, w, proof, parent.view(), first));
+    }
+}
+
+TEST_F(AggregateBulletProofPlusPlusTest, RejectsInvalidSelectionDivisors) {
+    const auto other = range::setup(kCurve, 12, 3);
+    for (const auto& divisor : {scalar(0), other.circuit.ring_ctx->get_one()}) {
+        range::Proof proof;
+        auto state = range::detail::prepare(pp, witness.values, false, proof);
+        std::ostringstream parent;
+        parent << p.g << p.h;
+        range::detail::FirstRound first;
+        const auto w = range::detail::selection_weights(pp, false, proof, parent, &first);
+        ASSERT_EQ(w.size(), pp.value_count);
+        EXPECT_THROW(range::detail::respond_selected(pp, std::move(state), false, w,
+            witness.randomness, proof, parent.view(), first, &divisor), std::invalid_argument);
+    }
+}
+
+TEST_F(AggregateBulletProofPlusPlusTest, ChecksSelectedPointsCoefficientsAndWeights) {
+    range::Proof proof;
+    auto state = range::detail::prepare(pp, witness.values, false, proof);
+    std::ostringstream parent;
+    parent << p.g << p.h;
+    range::detail::FirstRound first;
+    const auto w = range::detail::selection_weights(pp, false, proof, parent, &first);
+    ASSERT_EQ(w.size(), pp.value_count);
+    const auto value = w[1] * scalar(16) + w[2] * scalar(4095);
+    const auto& gamma = witness.randomness;
+    parent << gamma << value;
+    range::detail::respond_selected(pp, std::move(state), false, w, gamma,
+                                    proof, parent.view(), first);
+    const auto check = [&](const std::vector<const ECPoint*>& points,
+                           const std::vector<ZnElement>& scalars,
+                           const std::vector<ZnElement>& weights) {
+        return range::detail::verify_selected(pp, false, points, scalars, weights,
+                                              proof, parent.view(), first);
+    };
+    ASSERT_TRUE(check({&p.g, &p.h}, {gamma, value}, w));
+    const auto other = range::setup(kCurve, 12, 3);
+    for (const auto& divisor : {scalar(0), other.circuit.ring_ctx->get_one()}) {
+        EXPECT_FALSE(range::detail::verify_selected(pp, false, {&p.g, &p.h}, {gamma, value},
+                                                     w, proof, parent.view(), first, &divisor));
+    }
+
+    // Even the right opening of V cannot replace the other selection equation.
+    const auto reject = [&](const ZnElement& scale, auto& bases, auto& coefficients) {
+        bases.push_back(&p.g);
+        bases.push_back(&p.h);
+        coefficients.push_back(scale * gamma);
+        coefficients.push_back(scale * value);
+        return false;
+    };
+    EXPECT_FALSE(range::detail::verify_selected(
+        pp, false, {scalar(1), reject}, w, proof, parent.view(), first));
+    EXPECT_FALSE(check({&p.g, &p.h}, {gamma + scalar(1), value}, w));
+    EXPECT_FALSE(check({&p.h, &p.g}, {gamma, value}, w));
+    EXPECT_FALSE(check({&p.g, &p.h}, {gamma, value}, {scalar(2), w[1], w[2]}));
+    EXPECT_FALSE(check({&p.g, &p.h}, {gamma, value}, {w[0], w[1], scalar(0)}));
+    EXPECT_FALSE(check({&p.g, &p.h}, {gamma}, w));
+    EXPECT_FALSE(check({}, {}, w));
+    EXPECT_FALSE(check({nullptr, &p.h}, {gamma, value}, w));
+    EXPECT_FALSE(check({&other.circuit.g, &p.h}, {gamma, value}, w));
+    EXPECT_FALSE(check({&p.g, &p.h}, {ZnElement(other.circuit.ring_ctx, gamma.value), value}, w));
+    proof.c_l.add_inplace(p.g);
+    EXPECT_FALSE(check({&p.g, &p.h}, {gamma, value}, w));
+}
+
 TEST(AggregateBulletProofPlusPlusStandaloneTest, NonPowerOfTwoCountsAndFullWidth) {
     for (std::size_t count : {1u, 2u, 5u, 17u}) {
         const auto pp = range::setup(kCurve, 64, count);
@@ -374,6 +515,46 @@ TEST_F(AggregateBulletProofPlusPlusTest, ChecksTheOpeningBeforeComputingTheWeigh
     EXPECT_THROW(range::detail::respond(pp, std::move(state), false, statement.weights,
                                         witness.randomness, proof, "selection"),
                  std::invalid_argument);
+}
+
+TEST_F(AggregateBulletProofPlusPlusTest, ReusesOnlyTheCurrentSelectionCommitments) {
+    range::Proof proof;
+    auto state = range::detail::prepare(pp, witness.values, false, proof);
+    std::ostringstream parent, direct;
+    range::detail::FirstRound first;
+    const auto weights = range::detail::selection_weights(pp, false, proof, parent, &first);
+    ASSERT_EQ(weights.size(), pp.value_count);
+    ASSERT_EQ(weights, range::detail::selection_weights(pp, false, proof, direct));
+    EXPECT_EQ(parent.view(), direct.view());
+
+    auto v = p.g * witness.randomness;
+    for (std::size_t j = 0; j < weights.size(); ++j) {
+        v.add_inplace(p.h * (weights[j] * witness.values[j]));
+    }
+    range::detail::respond(pp, std::move(state), false, weights, witness.randomness,
+                           proof, parent.view(), &first);
+    const range::Statement selected{v, weights};
+    ASSERT_TRUE(range::detail::verify_embedded(pp, false, selected, proof, parent.view()));
+    ASSERT_TRUE(range::detail::verify_embedded(pp, false, selected, proof, parent.view(), &first));
+    const auto other = proof;
+    EXPECT_FALSE(range::detail::verify_embedded(pp, false, selected, other, parent.view(), &first));
+    const auto copy = pp;
+    EXPECT_FALSE(range::detail::verify_embedded(
+        copy, false, selected, proof, parent.view(), &first));
+    range::detail::FirstRound empty;
+    EXPECT_FALSE(range::detail::verify_embedded(pp, false, selected, proof, parent.view(), &empty));
+    const auto bits = pp.circuit.range_bits;
+    pp.circuit.range_bits = 8;
+    EXPECT_FALSE(first.matches(pp.circuit, proof));
+    pp.circuit.range_bits = bits;
+    const auto u = pp.circuit.norm.u;
+    pp.circuit.norm.u = p.g;
+    EXPECT_FALSE(range::detail::verify_embedded(pp, false, selected, proof, parent.view(), &first));
+    pp.circuit.norm.u = u;
+    ASSERT_TRUE(range::detail::verify_embedded(pp, false, selected, proof, parent.view(), &first));
+    proof.c_o.add_inplace(p.g);
+    EXPECT_FALSE(first.matches(pp.circuit, proof));
+    EXPECT_FALSE(range::detail::verify_embedded(pp, false, selected, proof, parent.view(), &first));
 }
 
 TEST_F(AggregateBulletProofPlusPlusTest, ChecksCapacityBeforeDerivingWeights) {

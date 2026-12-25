@@ -14,6 +14,7 @@
 #include <limits>
 #include <locale>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -127,8 +128,9 @@ bool valid_generators(const PublicParameters& pp) {
            std::all_of(pp.vector_h.begin(), pp.vector_h.end(), generator);
 }
 
-ZnElement challenge(const std::string& transcript, const Zn& ring) {
-    ZnElement result = hash_to_zn(transcript, ring);
+ZnElement challenge(std::string_view transcript, const Zn& ring) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(transcript.data());
+    ZnElement result = hash_to_zn(bytes, transcript.size(), ring);
     if (result.value.is_zero()) {
         result = ring.get_one();
     }
@@ -176,11 +178,12 @@ ScalarVector bit_coefficients(const PublicParameters& pp,
     // Thus <a_L, d> equals factor*sum_j w_j*v_j.
     // The coefficients of the padding bits are zero.
     ScalarVector result(pp.vector_length, pp.ring_ctx->get_zero());
-    const ScalarVector two =
-        powers(pp.range_bits, ZnElement(pp.ring_ctx, BigInt(uint64_t{2})));
     for (std::size_t j = 0; j < pp.value_count; ++j) {
-        for (std::size_t bit = 0; bit < pp.range_bits; ++bit) {
-            result[j * pp.range_bits + bit] = factor * weights[j] * two[bit];
+        const auto offset = j * pp.range_bits;
+        result[offset] = factor * weights[j];
+        for (std::size_t bit = 1; bit < pp.range_bits; ++bit) {
+            const auto& previous = result[offset + bit - 1];
+            result[offset + bit] = previous + previous;
         }
     }
     return result;
@@ -270,9 +273,9 @@ DelayedProof prove_impl(const PublicParameters& pp,
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << initial_transcript(pp, statement, context) << proof.a << proof.s;
-    const ZnElement y = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement y = challenge(transcript.view(), *pp.ring_ctx);
     transcript << y;
-    const ZnElement z = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement z = challenge(transcript.view(), *pp.ring_ctx);
     transcript << z;
 
     // The polynomial equation contains z^2*V for a public weighted sum.
@@ -302,13 +305,13 @@ DelayedProof prove_impl(const PublicParameters& pp,
     }
     auto polynomial = detail::commit(pp, std::move(state), weights, y, z, factor, proof);
     transcript << proof.t1 << proof.t2;
-    const ZnElement x = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement x = challenge(transcript.view(), *pp.ring_ctx);
     auto witness = evaluate(std::move(polynomial), x, factor * aggregate_r, proof);
 
     // Derive e after the scalar responses are fixed.
     // The standalone inner-product proof also includes its public point in the transcript.
     transcript << x << proof.taux << proof.mu << proof.t;
-    const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement e = challenge(transcript.view(), *pp.ring_ctx);
     const ScalarVector inverse_y = powers(pp.vector_length, y.inv());
     const inner_product::PublicParameters ip = inner_parameters(pp);
     const ScalarVector coefficients = bit_coefficients(pp, weights, factor);
@@ -320,7 +323,7 @@ DelayedProof prove_impl(const PublicParameters& pp,
         witness,
         inverse_y,
         e,
-        transcript.str());
+        transcript.view());
     return proof;
 }
 
@@ -338,9 +341,9 @@ bool verify_impl(const PublicParameters& pp,
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << initial_transcript(pp, statement, context) << proof.a << proof.s;
-    const ZnElement y = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement y = challenge(transcript.view(), *pp.ring_ctx);
     transcript << y;
-    const ZnElement z = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement z = challenge(transcript.view(), *pp.ring_ctx);
     transcript << z;
     ScalarVector weights =
         statement ? statement->weights : powers(pp.value_count, z);
@@ -371,7 +374,7 @@ bool verify_impl(const PublicParameters& pp,
         transcript << aggregate;
     }
     transcript << proof.t1 << proof.t2;
-    const ZnElement x = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement x = challenge(transcript.view(), *pp.ring_ctx);
 
     // Check the polynomial equation
     //
@@ -384,29 +387,64 @@ bool verify_impl(const PublicParameters& pp,
         return false;
     }
     transcript << x << proof.taux << proof.mu << proof.t;
-    const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement e = challenge(transcript.view(), *pp.ring_ctx);
     const ScalarVector inverse_y = powers(pp.vector_length, y.inv());
     const inner_product::PublicParameters ip = inner_parameters(pp);
     const ECPoint p =
         inner_statement(pp, proof, ip, inverse_y, coefficients, z, x, e);
     return detail::verify_scaled_inner_product(
-        ip, {p}, proof.inner_product, inverse_y, e, transcript.str());
+        ip, {p}, proof.inner_product, inverse_y, e, transcript.view());
 }
 
-inner_product::PublicParameters scale_bases(inner_product::PublicParameters pp,
-                                            const std::vector<ZnElement>& h_factors,
-                                            const ZnElement& u_factor) {
-    if (h_factors.size() != pp.vector_length || pp.h.size() != pp.vector_length) {
-        throw std::invalid_argument("inner-product factor dimension mismatch");
+// Reconstruct the folding challenges in transcript order. The same coefficients
+// apply to a standalone inner product and to the embedded range equation.
+struct FoldingWeights {
+    ScalarVector square;
+    ScalarVector inverse;
+    ScalarVector s;
+};
+
+FoldingWeights folding_weights(std::ostringstream& transcript,
+                               const inner_product::Proof& proof,
+                               const Zn& ring,
+                               std::size_t length,
+                               std::ostream* encoding = nullptr,
+                               std::span<ZnElement> denominators = {}) {
+    const auto rounds = proof.left.size();
+    ScalarVector x(rounds + denominators.size(), ring.get_zero());
+    ScalarVector square(rounds, ring.get_zero());
+    const auto offset = transcript.view().size();
+    for (std::size_t i = 0; i < rounds; ++i) {
+        transcript << proof.left[i] << proof.right[i];
+        x[i] = challenge(transcript.view(), ring);
+        square[i] = x[i] * x[i];
     }
 
-    // The factors depend on the transcript.
-    // Scale a copy of the generators so subsequent proofs can reuse the public parameters.
-    for (std::size_t i = 0; i < pp.vector_length; ++i) {
-        pp.h[i] = pp.h[i] * h_factors[i];
+    // The transcript interleaves L_i and R_i. The proof encoding contains
+    // all L_i followed by all R_i, with one count for the two vectors.
+    if (encoding) {
+        nizk::multi_exponentiation::detail::write_count(*encoding, rounds);
+        if (rounds != 0) {
+            const auto size = proof.left.front().group_ctx->get_point_byte_len();
+            const auto pairs = transcript.view().substr(offset);
+            for (std::size_t side = 0; side < 2; ++side) {
+                for (std::size_t i = 0; i < rounds; ++i) {
+                    *encoding << pairs.substr((2 * i + side) * size, size);
+                }
+            }
+        }
+        *encoding << proof.a << proof.b;
     }
-    pp.u = pp.u * u_factor;
-    return pp;
+    // Invert the range challenge y and the selection factor x_1^m with
+    // the folding challenges. Only the latter enter the vector s.
+    std::copy(denominators.begin(), denominators.end(), x.begin() + rounds);
+    auto inverse = batch_invert(x, &ring);
+    for (std::size_t i = 0; i < denominators.size(); ++i) {
+        denominators[i] = std::move(inverse[rounds + i]);
+    }
+    inverse.resize(rounds);
+    auto s = compute_s(square, inverse, &ring, length);
+    return {std::move(square), std::move(inverse), std::move(s)};
 }
 
 } // namespace
@@ -560,9 +598,9 @@ ScalarVector delayed_weights(const PublicParameters& pp,
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << initial_transcript(pp, nullptr, context) << proof.a << proof.s;
-    const ZnElement y = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement y = challenge(transcript.view(), *pp.ring_ctx);
     transcript << y;
-    const ZnElement z = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement z = challenge(transcript.view(), *pp.ring_ctx);
     ScalarVector result = powers(pp.value_count, z);
     for (ZnElement& weight : result) {
         weight *= z * z;
@@ -700,9 +738,9 @@ void respond(const PublicParameters& pp,
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
     transcript << context << proof.taux << proof.mu << proof.t;
-    const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement e = challenge(transcript.view(), *pp.ring_ctx);
     proof.inner_product = inner_product::detail::prove_embedded(
-        inner_parameters(pp), witness, powers(pp.vector_length, y.inv()), e, transcript.str());
+        inner_parameters(pp), witness, powers(pp.vector_length, y.inv()), e, transcript.view());
 }
 
 bool verify_embedded(const PublicParameters& pp,
@@ -715,16 +753,59 @@ bool verify_embedded(const PublicParameters& pp,
                      const Proof& proof,
                      std::string_view context) {
     const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
-    if (!valid_proof(pp, proof) || !valid_generators(pp) || weights.size() != pp.value_count ||
-        aggregate_points.empty() || aggregate_points.size() != aggregate_scalars.size() ||
-        !ctx.scalars(aggregate_scalars) || !ctx.scalar(y) || y.value.is_zero() ||
-        !ctx.scalar(z) || z.value.is_zero() || !ctx.scalar(x) || x.value.is_zero()) {
+    if (!valid_proof(pp, proof)) {
         return false;
     }
     for (const ECPoint* point : aggregate_points) {
         if (!point || !ctx.point(*point)) {
             return false;
         }
+    }
+    return verify_selected(pp, aggregate_points, aggregate_scalars, weights, y, z, x, proof, context);
+}
+
+// An explicit aggregate, or one shared by two range equations, already
+// has the normalized coefficients of V.
+bool verify_selected(const PublicParameters& pp,
+                     const std::vector<const ECPoint*>& aggregate_points,
+                     const ScalarVector& aggregate_scalars,
+                     const ScalarVector& weights,
+                     const ZnElement& y,
+                     const ZnElement& z,
+                     const ZnElement& x,
+                     const Proof& proof,
+                     std::string_view context) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (aggregate_points.empty() || aggregate_points.size() != aggregate_scalars.size() ||
+        !ctx.scalars(aggregate_scalars)) {
+        return false;
+    }
+    const auto append = [&](const ZnElement& scale, auto& points, auto& scalars) {
+        points = aggregate_points;
+        scalars = aggregate_scalars;
+        for (auto& scalar : scalars) {
+            scalar *= scale;
+        }
+        return true;
+    };
+    return verify_selected(pp, append, weights, y, z, x, proof, context);
+}
+
+bool verify_selected(const PublicParameters& pp,
+                     const AppendAggregate& append,
+                     const ScalarVector& weights,
+                     const ZnElement& y,
+                     const ZnElement& z,
+                     const ZnElement& x,
+                     const Proof& proof,
+                     std::string_view context,
+                     const ZnElement* divisor) {
+    const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
+    if (!append || !valid_generators(pp) || weights.size() != pp.value_count ||
+        (divisor && (!ctx.scalar(*divisor) || divisor->value.is_zero())) ||
+        !ctx.scalar(y) || y.value.is_zero() ||
+        !ctx.scalar(z) || z.value.is_zero() || !ctx.scalar(x) || x.value.is_zero()) {
+        return false;
     }
     for (const ZnElement& weight : weights) {
         if (!ctx.scalar(weight) || weight.value.is_zero()) {
@@ -742,7 +823,6 @@ bool verify_embedded(const PublicParameters& pp,
     const ZnElement z_square = z * z;
     const ScalarVector coefficients = bit_coefficients(pp, weights, z_square);
     const ScalarVector y_power = powers(pp.vector_length, y);
-    const ScalarVector inverse_y = powers(pp.vector_length, y.inv());
     ZnElement sum_y = zero;
     ZnElement sum_coefficients = zero;
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
@@ -751,42 +831,44 @@ bool verify_embedded(const PublicParameters& pp,
     }
     const ZnElement delta = (z - z_square) * sum_y - z * sum_coefficients;
     transcript << proof.taux << proof.mu << proof.t;
-    const ZnElement e = challenge(transcript.str(), *pp.ring_ctx);
+    const ZnElement e = challenge(transcript.view(), *pp.ring_ctx);
 
     // Reconstruct the folding challenges from the parent transcript and the L/R pairs.
     // Reversing the s-vector gives the inverse coefficients for H.
-    ScalarVector ip_x(pp.rounds, zero);
-    ScalarVector ip_square(pp.rounds, zero);
-    for (std::size_t round = 0; round < pp.rounds; ++round) {
-        transcript << proof.inner_product.left[round]
-                   << proof.inner_product.right[round];
-        ip_x[round] = challenge(transcript.str(), *pp.ring_ctx);
-        ip_square[round] = ip_x[round] * ip_x[round];
+    ScalarVector denominators{y};
+    if (divisor) {
+        denominators.push_back(*divisor);
     }
-    const ScalarVector ip_inverse = batch_invert(ip_x, pp.ring_ctx.get());
-    const ScalarVector ip_s =
-        compute_s(ip_square, ip_inverse, pp.ring_ctx.get(), pp.vector_length);
+    const auto [ip_square, ip_inverse, ip_s] = folding_weights(
+        transcript, proof.inner_product, *pp.ring_ctx, pp.vector_length, nullptr, denominators);
+    const auto inverse_y = powers(pp.vector_length, denominators[0]);
     // Both final scalars enter the transcript before the batching challenge.
     transcript << proof.inner_product.a << proof.inner_product.b;
-    const ZnElement batch = challenge(transcript.str(), *pp.ring_ctx);
-
-    // Include the parent's MSM for V directly in the batched verification equation.
-    const std::size_t length = pp.vector_length;
-    const std::size_t count = aggregate_points.size();
-    std::vector<const ECPoint*> points(count + 2 * length + 2 * pp.rounds + 7,
-                                       nullptr);
-    ScalarVector scalars(points.size(), zero);
-    std::size_t cursor = 0;
+    const ZnElement batch = challenge(transcript.view(), *pp.ring_ctx);
 
     // Multiply the polynomial equation
     //
     //   z^2*V + h*(delta - t) + x*T1 + x^2*T2 - g*taux = 0
     //
     // by the batching scalar. The inner-product equation contributes h*mu on the same base.
-    for (std::size_t i = 0; i < count; ++i) {
-        points[cursor] = aggregate_points[i];
-        scalars[cursor++] = batch * z_square * aggregate_scalars[i];
+    // For V = G / x_1^m, apply batch*z^2 / x_1^m to the k selection weights.
+    auto factor = batch * z_square;
+    if (divisor) {
+        factor *= denominators[1];
     }
+    std::vector<const ECPoint*> points;
+    ScalarVector scalars;
+    if (!append(factor, points, scalars) || points.empty() || points.size() != scalars.size() ||
+        !ctx.scalars(scalars) ||
+        !std::all_of(points.begin(), points.end(), [&](const ECPoint* point) {
+            return point && point->pt_ptr && point->group_ctx == pp.group_ctx.get();
+        })) {
+        return false;
+    }
+    const std::size_t length = pp.vector_length;
+    std::size_t cursor = points.size();
+    points.resize(cursor + 2 * length + 2 * pp.rounds + 7, nullptr);
+    scalars.resize(points.size(), zero);
     points[cursor] = &pp.h;
     scalars[cursor++] = batch * (delta - proof.t) + proof.mu;
     points[cursor] = &proof.t1;
@@ -803,8 +885,7 @@ bool verify_embedded(const PublicParameters& pp,
     for (std::size_t i = 0; i < length; ++i) {
         points[cursor] = &pp.vector_h[i];
         scalars[cursor++] =
-            inverse_y[i] * ip_s[length - 1 - i] * proof.inner_product.b - z -
-            inverse_y[i] * coefficients[i];
+            inverse_y[i] * (ip_s[length - 1 - i] * proof.inner_product.b - coefficients[i]) - z;
     }
     points[cursor] = &proof.a;
     scalars[cursor++] = -one;
@@ -842,21 +923,65 @@ inner_product::Proof prove_scaled_inner_product(const inner_product::PublicParam
                                                 const std::vector<ZnElement>& h_factors,
                                                 const ZnElement& u_factor,
                                                 std::string_view context) {
-    return inner_product::prove(scale_bases(pp, h_factors, u_factor), statement, witness, context);
+    if (h_factors.size() != pp.vector_length || pp.h.size() != pp.vector_length) {
+        throw std::invalid_argument("inner-product factor dimension mismatch");
+    }
+
+    // The standalone transcript includes P before the first L/R pair.
+    // The embedded prover applies the factors in the first fold.
+    std::ostringstream transcript;
+    transcript << context << statement.p;
+    return inner_product::detail::prove_embedded(pp, witness, h_factors, u_factor,
+                                                 transcript.view());
 }
 
 bool verify_scaled_inner_product(const inner_product::PublicParameters& pp,
                                  const inner_product::Statement& statement,
                                  const inner_product::Proof& proof,
-                                 const std::vector<ZnElement>& h_factors,
+                                 const ScalarVector& h_factors,
                                  const ZnElement& u_factor,
-                                 std::string_view context) {
+                                 std::string_view context,
+                                 std::ostream* encoding) {
     const ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
-    return h_factors.size() == pp.vector_length && pp.h.size() == pp.vector_length &&
-           proof.left.size() == pp.rounds && proof.right.size() == pp.rounds &&
-           ctx.points(proof.left) && ctx.points(proof.right) &&
-           ctx.scalar(proof.a) && ctx.scalar(proof.b) &&
-           inner_product::verify(scale_bases(pp, h_factors, u_factor), statement, proof, context);
+    const auto n = pp.vector_length;
+    if (!n || pp.rounds >= std::numeric_limits<std::size_t>::digits ||
+        (std::size_t{1} << pp.rounds) != n || pp.g.size() != n || pp.h.size() != n ||
+        h_factors.size() != n || proof.left.size() != pp.rounds ||
+        proof.right.size() != pp.rounds ||
+        !ctx.point(statement.p) || !ctx.points(proof.left) || !ctx.points(proof.right) ||
+        !ctx.scalar(proof.a) || !ctx.scalar(proof.b) ||
+        !ctx.scalars(h_factors) || !ctx.scalar(u_factor)) {
+        return false;
+    }
+    std::ostringstream transcript;
+    transcript << context << statement.p;
+    const auto [square, inverse, s] =
+        folding_weights(transcript, proof, *pp.ring_ctx, n, encoding);
+
+    // Check the folded opening in the original basis. The coefficient of H_i
+    // is b*s_i^(-1)*h_factors[i], where s_i^(-1) = s_{n-1-i}.
+    std::vector<const ECPoint*> points;
+    ScalarVector scalars;
+    const auto count = 2 * n + 2 * pp.rounds + 1;
+    points.reserve(count);
+    scalars.reserve(count);
+    for (std::size_t i = 0; i < n; ++i) {
+        points.push_back(&pp.g[i]);
+        scalars.push_back(proof.a * s[i]);
+        points.push_back(&pp.h[i]);
+        scalars.push_back(proof.b * s[n - 1 - i] * h_factors[i]);
+    }
+    points.push_back(&pp.u);
+    scalars.push_back(proof.a * proof.b * u_factor);
+
+    // Move x_i^2*L_i + x_i^(-2)*R_i to the left and compare with P.
+    for (std::size_t i = 0; i < pp.rounds; ++i) {
+        points.push_back(&proof.left[i]);
+        scalars.push_back(-square[i]);
+        points.push_back(&proof.right[i]);
+        scalars.push_back(-inverse[i] * inverse[i]);
+    }
+    return ec_point_msm(points, scalars) == statement.p;
 }
 
 } // namespace detail

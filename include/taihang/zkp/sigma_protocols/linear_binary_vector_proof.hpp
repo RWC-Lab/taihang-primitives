@@ -115,6 +115,9 @@ bool verify(const PublicParameters& pp,
 // Commitment and response rounds for a proof embedded in a parent protocol.
 namespace detail {
 
+/** @brief Append the response count, f, z_a and z_c after the commitments A, C and D. */
+std::ostream& write_responses(std::ostream& os, const Proof& proof);
+
 /**
  * @brief Private randomness and first-round commitments.
  *

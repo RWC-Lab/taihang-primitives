@@ -327,6 +327,98 @@ TEST_F(HomogeneousKoonProofTest, RejectsSplicedSubproofFromAnotherExecution) {
     EXPECT_FALSE(homogeneous::verify(pp, statement, proof));
 }
 
+TEST_F(HomogeneousKoonProofTest, ReusesTheLinearCommitmentsInTheRangeTranscript) {
+    const std::string context("a\0b", 3);
+    const auto proof = homogeneous::prove(pp, statement, witness, context);
+    std::ostringstream direct, cached, encoded, reconstructed;
+    std::string commitments;
+    homogeneous::detail::append_first(direct, pp, statement, proof, context);
+    homogeneous::detail::append_first(cached, pp, statement, proof, context, &commitments);
+    EXPECT_EQ(cached.str(), direct.str());
+
+    encoded << proof.linear_binary;
+    reconstructed << commitments;
+    linear_binary::detail::write_responses(reconstructed, proof.linear_binary);
+    EXPECT_EQ(reconstructed.str(), encoded.str());
+}
+
+TEST_F(HomogeneousKoonProofTest, ReconstructsTheNormalizedCommitmentFromTheIndexPolynomials) {
+    namespace selection = homogeneous::detail;
+    // Fix the challenges for the three selected indices and check V independently
+    // of either range proof. The weights of the values are 1, z and z^2.
+    const ZnElement z(pp.ring_ctx, BigInt(std::uint64_t{5}));
+    const ZnElement x(pp.ring_ctx, BigInt(std::uint64_t{7}));
+    const std::vector<ZnElement> weights{pp.ring_ctx->get_one(), z, z * z};
+    auto proof = selection::initialize(pp);
+    auto state = selection::commit(pp, statement, witness, proof);
+    selection::correct(pp, statement, weights, state, proof, selection::Aggregation::Range);
+    const auto gamma = selection::respond(
+        pp, witness, std::move(state), weights, x, proof, "selection");
+
+    selection::Aggregate aggregate;
+    ASSERT_TRUE(selection::valid(pp, statement, proof));
+    ASSERT_TRUE(selection::verify_and_aggregate(
+        pp, statement, proof, weights, x, selection::Aggregation::Range, aggregate, "selection"));
+    const auto value = witness.values[0] + z * witness.values[1] + z * z * witness.values[2];
+    EXPECT_EQ(ec_point_msm(aggregate.points, aggregate.scalars), pp.g * gamma + pp.h * value);
+
+    // Include a nonzero prefix as in Eq. (25) of Bulletproofs++. Scaling
+    // Equation (8) must leave Equation (9) and the existing terms unchanged.
+    const auto one = pp.ring_ctx->get_one();
+    std::vector<ZnElement> powers{one};
+    for (std::size_t d = 0; d < pp.index_bits; ++d) {
+        powers.push_back(powers.back() * x);
+    }
+    const auto factor = z / powers.back();
+    std::vector<const ECPoint*> points{&pp.u};
+    std::vector<ZnElement> scalars{one};
+    ASSERT_TRUE(selection::verify_and_append(
+        pp, statement, proof, weights, powers, &factor, points, scalars));
+    EXPECT_EQ(ec_point_msm(points, scalars), pp.u + (pp.g * gamma + pp.h * value) * z);
+
+    points.resize(1);
+    scalars.resize(1);
+    const Zn other(pp.ring_ctx->modulus);
+    const auto foreign = other.get_one();
+    EXPECT_FALSE(selection::verify_and_append(
+        pp, statement, proof, weights, {one}, &factor, points, scalars));
+    EXPECT_FALSE(selection::verify_and_append(
+        pp, statement, proof, {one, z, foreign}, powers, &factor, points, scalars));
+    EXPECT_FALSE(selection::verify_and_append(
+        pp, statement, proof, weights, powers, &foreign, points, scalars));
+
+    // If z_p is incorrect, Equation (9) fails even with a zero factor on G.
+    proof.z_p += one;
+    const auto zero = pp.ring_ctx->get_zero();
+    EXPECT_FALSE(selection::verify_and_append(
+        pp, statement, proof, weights, powers, &zero, points, scalars));
+    ASSERT_EQ(points.size(), 1u);
+    ASSERT_EQ(scalars.size(), 1u);
+    EXPECT_EQ(points.front(), &pp.u);
+    EXPECT_EQ(scalars.front(), one);
+}
+
+TEST_F(HomogeneousKoonProofTest, ChecksArithmeticContextsBeforeSelection) {
+    const auto other = homogeneous::setup(pp.curve_id, pp.statement_count, pp.threshold);
+    const auto proof = homogeneous::prove(pp, statement, witness);
+    auto invalid = statement;
+    invalid.commitments.front() = other.vector_g.front();
+    EXPECT_FALSE(homogeneous::verify(pp, invalid, proof));
+    EXPECT_THROW(homogeneous::prove(pp, invalid, witness), std::invalid_argument);
+
+    auto changed = proof;
+    changed.c_c.front() = other.g;
+    EXPECT_FALSE(homogeneous::verify(pp, statement, changed));
+    changed = proof;
+    changed.z_h = ZnElement();
+    EXPECT_FALSE(homogeneous::verify(pp, statement, changed));
+    changed = proof;
+    changed.z_g = ZnElement();
+    EXPECT_FALSE(homogeneous::verify(pp, statement, changed));
+    witness.randomness.front() = other.ring_ctx->get_one();
+    EXPECT_THROW(homogeneous::prove(pp, statement, witness), std::invalid_argument);
+}
+
 TEST_F(HomogeneousKoonProofTest, RejectsMalformedProofAndStatementDimensions) {
     const homogeneous::Proof valid = homogeneous::prove(pp, statement, witness);
     homogeneous::Statement changed = statement;

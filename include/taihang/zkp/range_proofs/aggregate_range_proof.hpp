@@ -18,6 +18,7 @@
 #define TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_AGGREGATE_RANGE_PROOF_HPP
 
 #include <cstddef>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string_view>
@@ -263,6 +264,42 @@ bool verify_embedded(const PublicParameters& pp,
                      std::string_view context);
 
 /**
+ * @brief Check the same equations for a commitment recovered by the selection verifier.
+ * @pre The caller has checked valid_proof(pp, proof) and all points of the aggregate
+ *      in the same group before computing the selection challenges.
+ */
+bool verify_selected(const PublicParameters& pp,
+                     const std::vector<const ECPoint*>& aggregate_points,
+                     const ScalarVector& aggregate_scalars,
+                     const ScalarVector& weights,
+                     const ZnElement& y,
+                     const ZnElement& z,
+                     const ZnElement& x,
+                     const Proof& proof,
+                     std::string_view context);
+
+/** @brief Append the terms of scale*G to the range verification equation. */
+using AppendAggregate = std::function<bool(const ZnElement& scale,
+                                           std::vector<const ECPoint*>& points,
+                                           ScalarVector& scalars)>;
+
+/**
+ * @brief Verify the range equation for V = G / x_1^m.
+ * @pre The selection transcript fixes G before the batching challenge. The parent
+ *      checks the proof and its input points and verifies the other selection equation.
+ * @param divisor The value x_1^m, or null if G is already normalized.
+ */
+bool verify_selected(const PublicParameters& pp,
+                     const AppendAggregate& append,
+                     const ScalarVector& weights,
+                     const ZnElement& y,
+                     const ZnElement& z,
+                     const ZnElement& x,
+                     const Proof& proof,
+                     std::string_view context,
+                     const ZnElement* divisor = nullptr);
+
+/**
  * @brief Prove an inner-product relation with scaled generators.
  *
  * The public point has the form
@@ -280,13 +317,17 @@ inner_product::Proof prove_scaled_inner_product(const inner_product::PublicParam
                                                 const ZnElement& u_factor,
                                                 std::string_view context = {});
 
-/** @brief Verify the inner-product argument with the same factors for H and u. */
+/**
+ * @brief Verify the inner-product argument with the same factors for H and u.
+ * @param encoding Optional proof encoding for the parent transcript. Use only on success.
+ */
 bool verify_scaled_inner_product(const inner_product::PublicParameters& pp,
                                  const inner_product::Statement& statement,
                                  const inner_product::Proof& proof,
                                  const std::vector<ZnElement>& h_factors,
                                  const ZnElement& u_factor,
-                                 std::string_view context = {});
+                                 std::string_view context = {},
+                                 std::ostream* encoding = nullptr);
 
 } // namespace detail
 

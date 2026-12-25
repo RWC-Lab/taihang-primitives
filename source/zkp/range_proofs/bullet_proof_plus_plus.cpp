@@ -20,6 +20,7 @@
 #include <limits>
 #include <locale>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -32,10 +33,11 @@ namespace {
 
 using ScalarVector = std::vector<ZnElement>;
 using detail::Blinding;
+using detail::FirstRound;
 using detail::Opening;
 using detail::kLinearLength;
 using detail::valid_parameters;
-using norm_linear::detail::challenge;
+using norm_linear::detail::Transcript;
 
 constexpr unsigned kDigitBits = 4;
 constexpr std::size_t kBase = 1u << kDigitBits;
@@ -77,6 +79,51 @@ bool detail::valid_parameters(const PublicParameters& pp, std::size_t count) {
            pp.g == pp.norm.vector_h[0] && pp.h == pp.norm.u;
 }
 
+bool detail::FirstRound::initialize(const PublicParameters& pp, const Proof& proof) {
+    parameters = nullptr;
+    argument = nullptr;
+    if (!valid_parameters(pp, pp.max_aggregation) ||
+        !valid_point(proof.c_l, pp.group_ctx.get()) ||
+        !valid_point(proof.c_o, pp.group_ctx.get())) {
+        return false;
+    }
+    std::ostringstream bases, commitments;
+    bases << pp.g << pp.h;
+    commitments << proof.c_l << proof.c_o;
+    encoded_bases = std::move(bases).str();
+    encoded_commitments = std::move(commitments).str();
+    points.clear();
+    points.reserve(4);
+    for (const auto* point : {&pp.g, &pp.h, &proof.c_l, &proof.c_o}) {
+        points.push_back(*point);
+    }
+    ring = pp.ring_ctx.get();
+    range_bits = pp.range_bits;
+    max_aggregation = pp.max_aggregation;
+    parameters = &pp;
+    argument = &proof;
+    return true;
+}
+
+bool detail::FirstRound::matches(const PublicParameters& pp, const Proof& proof) const {
+    // The prover fills C_R and C_S in the second round. Only the four points
+    // already included in the first challenge must retain their original values.
+    if (parameters != &pp || argument != &proof || points.size() != 4 ||
+        pp.group_ctx.get() != points.front().group_ctx || pp.ring_ctx.get() != ring ||
+        pp.range_bits != range_bits || pp.max_aggregation != max_aggregation ||
+        encoded_bases.size() != 2 * pp.group_ctx->get_point_byte_len()) {
+        return false;
+    }
+    const std::array<const ECPoint*, 4> current{&pp.g, &pp.h, &proof.c_l, &proof.c_o};
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto& point = *current[i];
+        if (!point.pt_ptr || point.group_ctx != points[i].group_ctx || point != points[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 namespace {
 
 bool valid_bases(const PublicParameters& pp, std::size_t count) {
@@ -103,24 +150,34 @@ bool valid_opening(const PublicParameters& pp, const Opening& opening) {
            std::all_of(opening.r.begin(), opening.r.end(), valid);
 }
 
-// Each input point represents one row.
-// With no column weights the row contains a single value of weight one.
+// With no column weights each row contains a single value of weight one.
+bool valid_rows(const PublicParameters& pp, std::size_t count, const ScalarVector& weights) {
+    const auto block = std::max<std::size_t>(1, weights.size());
+    if (!count || count > pp.max_aggregation / block || !valid_parameters(pp, count * block)) {
+        return false;
+    }
+    return std::all_of(weights.begin(), weights.end(), [&](const ZnElement& w) {
+        return canonical(w, pp) && !w.value.is_zero();
+    });
+}
+
+// The selection argument uses the whole circuit. For the interval [1, 2^b)
+// the same weights apply to the second row of values v_j - 1.
+std::size_t selected_rows(const PublicParameters& pp, const ScalarVector& weights) {
+    if (weights.empty() || pp.max_aggregation % weights.size() != 0) {
+        return 0;
+    }
+    const auto count = pp.max_aggregation / weights.size();
+    return count <= 2 && valid_rows(pp, count, weights) ? count : 0;
+}
+
 bool valid_statement(const PublicParameters& pp, const Statement& statement,
                      const ScalarVector& weights) {
     const auto& v = statement.commitments;
-    const auto block = std::max<std::size_t>(1, weights.size());
-    if (v.empty() || v.size() > pp.max_aggregation / block ||
-        !valid_parameters(pp, v.size() * block)) {
-        return false;
-    }
-    for (const auto& w : weights) {
-        if (!canonical(w, pp) || w.value.is_zero()) {
-            return false;
-        }
-    }
-    return std::all_of(v.begin(), v.end(), [&](const ECPoint& point) {
-        return valid_point(point, pp.group_ctx.get());
-    });
+    return valid_rows(pp, v.size(), weights) &&
+           std::all_of(v.begin(), v.end(), [&](const ECPoint& point) {
+               return valid_point(point, pp.group_ctx.get());
+           });
 }
 
 std::ostringstream transcript_for(const PublicParameters& pp, const Statement& statement,
@@ -149,40 +206,62 @@ struct Challenges {
 
 // C_L fixes the digits and C_O fixes their multiplicities.
 // The same alpha is used for every digit in all rows.
-ZnElement reciprocal_challenge(std::ostringstream& transcript, const PublicParameters& pp,
-                               const Proof& proof) {
-    transcript << proof.c_l << proof.c_o;
-    return challenge(transcript, *pp.ring_ctx, "alpha", kBase - 1);
+ZnElement reciprocal_challenge(Transcript& transcript, const Proof& proof,
+                               const FirstRound* first) {
+    if (first) {
+        transcript.stream << first->commitments();
+    } else {
+        transcript.stream << proof.c_l << proof.c_o;
+    }
+    return transcript.challenge("alpha", kBase - 1);
 }
 
-Challenges circuit_challenges(std::ostringstream& transcript, const PublicParameters& pp,
-                               const Proof& proof, const ZnElement& alpha) {
+Challenges circuit_challenges(Transcript& transcript, const Proof& proof, const ZnElement& alpha) {
     // Only after committing to the reciprocals in C_R do
     // both parties derive the weights of the norm and the linear constraints.
-    transcript << proof.c_r;
-    const auto& ring = *pp.ring_ctx;
-    return {alpha, challenge(transcript, ring, "rho"), challenge(transcript, ring, "lambda"),
-            challenge(transcript, ring, "beta"), challenge(transcript, ring, "delta")};
+    transcript.stream << proof.c_r;
+    return {alpha, transcript.challenge("rho"), transcript.challenge("lambda"),
+            transcript.challenge("beta"), transcript.challenge("delta")};
 }
 
-// Invert all alpha + j with one field inversion.
 // The challenge excludes the sixteen poles, independently of the prover's actual digits.
-ScalarVector reciprocals(const ZnElement& alpha) {
+// The verifier can append the other denominators before the batch inversion.
+template <std::size_t N = kBase>
+std::array<ZnElement, N> digit_denominators(const ZnElement& alpha) {
+    static_assert(N >= kBase);
+    std::array<ZnElement, N> values;
     const auto one = alpha.ring_ctx->get_one();
-    ScalarVector result(kBase, one);
-    auto x = alpha;
-    auto product = one;
-    for (auto& prefix : result) {
-        prefix = product;
-        product *= x;
-        x += one;
+    values[0] = alpha;
+    for (std::size_t j = 1; j < kBase; ++j) {
+        values[j] = values[j - 1] + one;
     }
-    auto inverse = product.inv();
-    for (std::size_t i = kBase; i-- > 0;) {
-        x -= one;
-        result[i] *= inverse;
-        inverse *= x;
+    return values;
+}
+
+// Montgomery's trick. At step i the accumulator is the inverse of the
+// product through i. The preceding prefix leaves just 1 / values[i].
+template <std::size_t N>
+std::array<ZnElement, N> batch_invert(const std::array<ZnElement, N>& values,
+                                      ZnElement* divisor = nullptr) {
+    static_assert(N > 0);
+    std::array<ZnElement, N> result;
+    result[0] = values[0];
+    for (std::size_t i = 1; i < N; ++i) {
+        result[i] = result[i - 1] * values[i];
     }
+    // For a selected commitment, include x^m as the last factor of the product.
+    // Recover x^(-m) and the inverse of the original product in the same pass.
+    auto inverse = divisor ? (*divisor * result.back()).inv() : result.back().inv();
+    if (divisor) {
+        auto reciprocal = result.back() * inverse;
+        inverse *= *divisor;
+        *divisor = std::move(reciprocal);
+    }
+    for (std::size_t i = N - 1; i > 0; --i) {
+        result[i] = result[i - 1] * inverse;
+        inverse *= values[i];
+    }
+    result[0] = std::move(inverse);
     return result;
 }
 
@@ -202,7 +281,8 @@ struct Circuit {
 };
 
 Circuit circuit(const PublicParameters& pp, std::size_t inputs, const ScalarVector& weights,
-                const Challenges& ch, const ScalarVector& inverse) {
+                const Challenges& ch, std::span<const ZnElement> inverse,
+                const ZnElement& mu_inverse, const ZnElement& delta_inverse) {
     const auto count = inputs * std::max<std::size_t>(1, weights.size());
     const auto& ring = *pp.ring_ctx;
     const auto one = ring.get_one();
@@ -212,7 +292,6 @@ Circuit circuit(const PublicParameters& pp, std::size_t inputs, const ScalarVect
     const auto used = count * digits;
     const ZnElement base(ring, BigInt(kBase));
     const auto mu = ch.rho * ch.rho;
-    const auto mu_inverse = mu.inv();
 
     Circuit result;
     // For V_i = g*r_i + h*sum_j w_j*v_ij, digit t of v_ij has coefficient lambda^i * w_j * 16^t.
@@ -224,6 +303,9 @@ Circuit circuit(const PublicParameters& pp, std::size_t inputs, const ScalarVect
         result.input_weights.push_back(lambda_m);
         if (weights.empty()) {
             result.value_weights.push_back(lambda_m);
+        } else if (i == 0) {
+            // The first row has coefficient lambda^0 = 1.
+            result.value_weights.insert(result.value_weights.end(), weights.begin(), weights.end());
         } else {
             for (const auto& w : weights) {
                 result.value_weights.push_back(lambda_m * w);
@@ -245,7 +327,7 @@ Circuit circuit(const PublicParameters& pp, std::size_t inputs, const ScalarVect
     auto inverse_weight = one;
     auto shape = ch.lambda * lambda_m;
     auto place = one;
-    const auto o_factor = lambda_m * ch.delta.inv();
+    const auto o_factor = lambda_m * delta_inverse;
 
     // Divide by mu^(k+1) where the weighted inner product will supply this factor again.
     // The shape constraints also cover the unused norm coordinates.
@@ -295,24 +377,38 @@ ZnElement random_scalar(const Zn& ring) {
     return x;
 }
 
-// The three commitments have the zero pattern of Eq. (22).
-// In particular r_O[4], r_L[3] and r_R[2] do not contribute to the coefficient of T^3.
-Blinding blinding(const Zn& ring, std::size_t gap, std::size_t last) {
+// Eq. (22) fixes the zero coordinates of each blinding vector. In particular
+// r_O[4], r_L[3] and r_R[2] do not contribute to the coefficient of T^3.
+struct BlindingPattern {
+    std::size_t gap;
+    std::size_t last;
+
+    bool active(std::size_t i) const { return i != gap && i <= last; }
+};
+
+constexpr BlindingPattern kLeft{3, 5};
+constexpr BlindingPattern kOutput{4, 6};
+constexpr BlindingPattern kRight{2, 4};
+constexpr BlindingPattern kMask{kLinearLength, kLinearLength - 1};
+
+Blinding blinding(const Zn& ring, BlindingPattern pattern) {
     Blinding result;
     for (std::size_t i = 0; i < result.size(); ++i) {
-        result[i] = (i == gap || i > last) ? ring.get_zero() : random_scalar(ring);
+        result[i] = pattern.active(i) ? random_scalar(ring) : ring.get_zero();
     }
     return result;
 }
 
 ECPoint commit(const PublicParameters& pp, const Opening& opening, std::size_t used,
-               const ZnElement* linear = nullptr) {
-    // Use the single-scalar multiplication path for the witness.
-    // The number of occupied slots depends only on the statement dimensions.
+               BlindingPattern pattern, const ZnElement* linear = nullptr) {
+    // Omit only the slots fixed to zero by Eq. (22). Keep the same
+    // single-scalar multiplications for all witnesses of a given size.
     const auto& bases = pp.norm;
     auto point = pp.h * opening.r[0];
     for (std::size_t i = 1; i < kLinearLength; ++i) {
-        point.add_inplace(bases.vector_h[i - 1] * opening.r[i]);
+        if (pattern.active(i)) {
+            point.add_inplace(bases.vector_h[i - 1] * opening.r[i]);
+        }
     }
     if (linear) {
         point.add_inplace(bases.vector_h.back() * *linear);
@@ -372,7 +468,8 @@ std::vector<unsigned> decompose(const PublicParameters& pp, const ScalarVector& 
     return d;
 }
 
-void fill_reciprocals(const std::vector<unsigned>& digits, const ScalarVector& inverse,
+void fill_reciprocals(const std::vector<unsigned>& digits,
+                      const std::array<ZnElement, kBase>& inverse,
                       Opening& right) {
     // Scan all sixteen entries in the same order for each digit.
     std::array<std::vector<std::uint8_t>, kBase> table;
@@ -412,7 +509,8 @@ ZnElement aggregate(const ScalarVector& weights, const ScalarVector& input) {
 Blinding solve_blinding(const Circuit& circuit, const Challenges& ch,
                         const Opening& left, const Opening& output, const Opening& right,
                         const ScalarVector& mask, const ZnElement& linear_mask,
-                        const ZnElement& value, const ZnElement& randomness) {
+                        const ZnElement& value, const ZnElement& randomness,
+                        const ZnElement& beta_inverse) {
     const auto& ring = *value.ring_ctx;
     const auto zero = ring.get_zero();
     std::array<ZnElement, 9> residual;
@@ -471,11 +569,10 @@ Blinding solve_blinding(const Circuit& circuit, const Challenges& ch,
     // Multiplication by T^(-1)
     // shifts the exponent of each nonconstant entry of c(T) down by one.
     Blinding r_s;
-    const auto inverse = ch.beta.inv();
     r_s[0] = circuit.shape.back() * linear_mask - residual[1];
     for (std::size_t j = 1; j < kLinearLength; ++j) {
         const auto index = static_cast<std::size_t>(kExponents[j - 1] + 1);
-        r_s[j] = residual[index] * inverse;
+        r_s[j] = residual[index] * beta_inverse;
         // Slot zero has divisor -1, as corrected in Section 7.
         r_s[0] += circuit.shape[j - 1] * r_s[j];
     }
@@ -492,15 +589,17 @@ struct Evaluation {
     ScalarVector c;
 };
 
-// Append C_S before sampling tau.
+ZnElement evaluation_challenge(Transcript& transcript, const ECPoint& c_s) {
+    transcript.stream << c_s;
+    return transcript.challenge("tau");
+}
+
 // Both parties evaluate the public polynomials at the same point
 // before starting the norm argument.
 Evaluation evaluate(const Circuit& circuit, const Challenges& ch,
-                    std::ostringstream& transcript, const ECPoint& c_s) {
-    transcript << c_s;
-    const auto tau = challenge(transcript, *ch.rho.ring_ctx, "tau");
+                    const ZnElement& tau, const ZnElement& tau_inverse) {
     const auto square = tau * tau;
-    Evaluation result{tau, tau.inv(), square, square * tau, circuit.v, circuit.shape};
+    Evaluation result{tau, tau_inverse, square, square * tau, circuit.v, circuit.shape};
     for (std::size_t i = 0; i < result.p_n.size(); ++i) {
         result.p_n[i] += tau * (circuit.r[i] + tau * (circuit.l[i] + tau * circuit.o[i]));
     }
@@ -636,23 +735,26 @@ detail::ProverState detail::prepare(const PublicParameters& pp,
     // Fix the digits and multiplicities before the reciprocal challenge.
     const auto& ring = *pp.ring_ctx;
     const auto length = norm_length(pp.range_bits, values.size());
-    Opening left{ScalarVector(length, ring.get_zero()), blinding(ring, 3, 5)};
-    Opening output{ScalarVector(length, ring.get_zero()), blinding(ring, 4, 6)};
+    Opening left{ScalarVector(length, ring.get_zero()), blinding(ring, kLeft)};
+    Opening output{ScalarVector(length, ring.get_zero()), blinding(ring, kOutput)};
     auto digits = decompose(pp, values, left, output);
-    proof.c_l = commit(pp, left, digits.size());
-    proof.c_o = commit(pp, output, kBase - 1);
+    proof.c_l = commit(pp, left, digits.size(), kLeft);
+    proof.c_o = commit(pp, output, kBase - 1, kOutput);
     return {std::move(left), std::move(output), std::move(digits)};
 }
 
-void detail::respond(const PublicParameters& pp,
-                     const Statement& statement,
-                     const Witness& witness,
-                     const ScalarVector& weights,
-                     ProverState&& state,
-                     Proof& proof,
-                     std::ostringstream& transcript) {
-    const auto inputs = statement.commitments.size();
-    if (!valid_statement(pp, statement, weights) || witness.randomness.size() != inputs ||
+namespace {
+
+// The row commitments are fixed by the transcript. Only their openings
+// enter the calculation of C_R, C_S and the norm witness.
+void respond_circuit(const PublicParameters& pp, std::size_t inputs,
+                     const Witness& witness, const ScalarVector& weights,
+                     detail::ProverState&& state, Proof& proof,
+                     std::ostringstream& transcript, const FirstRound* first,
+                     ZnElement* divisor = nullptr) {
+    if (!inputs || (first && !first->matches(pp, proof)) ||
+        (divisor && (!canonical(*divisor, pp) || divisor->value.is_zero())) ||
+        witness.randomness.size() != inputs ||
         witness.values.size() != inputs * std::max<std::size_t>(1, weights.size()) ||
         state.digits.size() != witness.values.size() * (pp.range_bits / kDigitBits) ||
         state.left.n.size() != norm_length(pp.range_bits, witness.values.size()) ||
@@ -660,8 +762,8 @@ void detail::respond(const PublicParameters& pp,
         !valid_opening(pp, state.left) || !valid_opening(pp, state.output) ||
         !std::all_of(state.digits.begin(), state.digits.end(),
                      [](unsigned digit) { return digit < kBase; }) ||
-        !valid_point(proof.c_l, pp.group_ctx.get()) ||
-        !valid_point(proof.c_o, pp.group_ctx.get()) ||
+        (!first && (!valid_point(proof.c_l, pp.group_ctx.get()) ||
+                    !valid_point(proof.c_o, pp.group_ctx.get()))) ||
         !std::all_of(witness.values.begin(), witness.values.end(), [&](const ZnElement& v) {
             return canonical(v, pp) && v.value.get_bit_length() <= pp.range_bits;
         }) ||
@@ -672,20 +774,32 @@ void detail::respond(const PublicParameters& pp,
     const auto& ring = *pp.ring_ctx;
     auto [left, output, digits] = std::move(state);
     const auto length = left.n.size();
-    const auto alpha = reciprocal_challenge(transcript, pp, proof);
-    const auto inverse = reciprocals(alpha);
+    Transcript rounds(transcript, *pp.ring_ctx);
+    const auto alpha = reciprocal_challenge(rounds, proof, first);
+    const auto inverse = batch_invert(digit_denominators(alpha), divisor);
 
     // Each occupied pair satisfies n_L[i]*n_R[i] = 1 - alpha*n_R[i].
-    Opening right{ScalarVector(length, ring.get_zero()), blinding(ring, 2, 4)};
+    Opening right{ScalarVector(length, ring.get_zero()), blinding(ring, kRight)};
     fill_reciprocals(digits, inverse, right);
-    proof.c_r = commit(pp, right, digits.size());
+    proof.c_r = commit(pp, right, digits.size(), kRight);
+
+    const auto ch = circuit_challenges(rounds, proof, alpha);
+
+    // The prover needs the digit reciprocals before C_R. The remaining
+    // denominators of the circuit and the mask are now available together.
+    const auto [mu_inverse, delta_inverse, beta_inverse] =
+        batch_invert(std::array{ch.rho * ch.rho, ch.delta, ch.beta});
+    const auto rows = circuit(pp, inputs, weights, ch, inverse, mu_inverse, delta_inverse);
 
     // Weight each value by lambda^i*w_j, but each input blinding factor only by lambda^i,
     // since the entire row shares one commitment.
-    const auto ch = circuit_challenges(transcript, pp, proof, alpha);
-    const auto rows = circuit(pp, inputs, weights, ch, inverse);
     const auto value = aggregate(rows.value_weights, witness.values);
-    const auto randomness = aggregate(rows.input_weights, witness.randomness);
+    auto randomness = aggregate(rows.input_weights, witness.randomness);
+    if (divisor) {
+        // Both value rows have the same denominator x^m. Its reciprocal
+        // was obtained with the digit reciprocals before C_R.
+        randomness *= *divisor;
+    }
 
     // The masks cover the full padded length, including unused digit slots.
     Opening mask{ScalarVector(length), {}};
@@ -693,32 +807,42 @@ void detail::respond(const PublicParameters& pp,
         x = random_scalar(ring);
     }
     const auto linear_mask = random_scalar(ring);
-    mask.r = solve_blinding(rows, ch, left, output, right, mask.n, linear_mask, value, randomness);
-    proof.c_s = commit(pp, mask, length, &linear_mask);
+    mask.r = solve_blinding(rows, ch, left, output, right, mask.n, linear_mask,
+                            value, randomness, beta_inverse);
+    proof.c_s = commit(pp, mask, length, kMask, &linear_mask);
 
     // Only the opening of C(tau) is needed by the prover.
-    const auto e = evaluate(rows, ch, transcript, proof.c_s);
+    const auto tau = evaluation_challenge(rounds, proof.c_s);
+    const auto e = evaluate(rows, ch, tau, tau.inv());
     auto opening = opening_at(e, ch, left, output, right, mask, linear_mask, randomness);
     proof.norm = norm_linear::detail::prove_embedded(pp.norm, e.c, ch.rho,
                                                     std::move(opening), transcript.view());
 }
 
-namespace {
-
-bool verify_circuit(const PublicParameters& pp, const Statement& statement,
+bool verify_circuit(const PublicParameters& pp, std::size_t count,
                     const ScalarVector& weights, const Proof& proof,
-                    std::ostringstream& transcript) {
-    // The norm argument checks the active generator prefix during verification.
-    for (const auto* p : {&proof.c_l, &proof.c_o, &proof.c_r, &proof.c_s}) {
-        if (!valid_point(*p, pp.group_ctx.get())) {
-            return false;
-        }
+                    std::ostringstream& transcript, const FirstRound* first,
+                    const auto& append_inputs, ZnElement* divisor = nullptr) {
+    // In the selection protocol C_L and C_O have already entered the transcript.
+    const auto* group = pp.group_ctx.get();
+    if ((!first && (!valid_point(proof.c_l, group) || !valid_point(proof.c_o, group))) ||
+        !valid_point(proof.c_r, group) || !valid_point(proof.c_s, group)) {
+        return false;
     }
-    const auto alpha = reciprocal_challenge(transcript, pp, proof);
-    const auto ch = circuit_challenges(transcript, pp, proof, alpha);
-    const auto count = statement.commitments.size();
-    const auto rows = circuit(pp, count, weights, ch, reciprocals(alpha));
-    const auto e = evaluate(rows, ch, transcript, proof.c_s);
+    Transcript rounds(transcript, *pp.ring_ctx);
+    const auto alpha = reciprocal_challenge(rounds, proof, first);
+    const auto ch = circuit_challenges(rounds, proof, alpha);
+    const auto tau = evaluation_challenge(rounds, proof.c_s);
+
+    // The verifier has C_R and C_S. Invert alpha + j, mu, delta and tau
+    // together after deriving the challenges in transcript order.
+    auto denominators = digit_denominators<kBase + 3>(alpha);
+    denominators[kBase] = ch.rho * ch.rho;
+    denominators[kBase + 1] = ch.delta;
+    denominators[kBase + 2] = tau;
+    const auto inverse = batch_invert(denominators, divisor);
+    const auto rows = circuit(pp, count, weights, ch, inverse, inverse[kBase], inverse[kBase + 1]);
+    const auto e = evaluate(rows, ch, tau, inverse[kBase + 2]);
 
     // The coefficient of the value generator in P(tau)
     // is the weighted norm of p_n(tau) plus the affine term of degree three.
@@ -731,28 +855,112 @@ bool verify_circuit(const PublicParameters& pp, const Statement& statement,
     //                   + tau^2*C_R + 2*tau^3*sum_i lambda^i V_i.
     std::vector<const ECPoint*> points{&proof.c_s, &proof.c_o, &proof.c_l, &proof.c_r};
     ScalarVector scalars{e.inverse, ch.delta, e.tau, e.square};
-    const auto factor = e.cube + e.cube;
-    for (std::size_t i = 0; i < count; ++i) {
-        points.push_back(&statement.commitments[i]);
-        scalars.push_back(factor * rows.input_weights[i]);
+    if (!append_inputs(points, scalars, p_s, e.cube + e.cube, rows.input_weights)) {
+        return false;
     }
 
-    // Pass the summands of C(tau) to the norm verifier.
-    // It can check the folded opening in the same MSM without first computing C(tau).
-    return norm_linear::detail::verify_embedded(pp.norm, e.c, ch.rho, p_s, e.p_n,
-                                               std::move(points), std::move(scalars),
-                                               proof.norm, transcript.view());
+    // The statement or selection verifier checked the input points, and each
+    // circuit commitment was checked before its challenge. Include the terms
+    // of C(tau) in the MSM for the folded opening.
+    return norm_linear::detail::verify_with_checked_points(
+        pp.norm, e.c, ch.rho, p_s, e.p_n, std::move(points), std::move(scalars),
+        proof.norm, transcript.view());
+}
+
+// Each explicit commitment contributes one term of Eq. (25).
+bool verify_commitments(const PublicParameters& pp, const Statement& statement,
+                        const ScalarVector& weights, const Proof& proof,
+                        std::ostringstream& transcript, const FirstRound* first = nullptr) {
+    const auto& v = statement.commitments;
+    const auto append = [&](auto& points, auto& scalars, ZnElement&,
+                            const ZnElement& factor, const ScalarVector& powers) {
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            points.push_back(&v[i]);
+            scalars.push_back(factor * powers[i]);
+        }
+        return true;
+    };
+    return verify_circuit(pp, v.size(), weights, proof, transcript, first, append);
 }
 
 } // namespace
+
+void detail::respond(const PublicParameters& pp,
+                     const Statement& statement,
+                     const Witness& witness,
+                     const ScalarVector& weights,
+                     ProverState&& state,
+                     Proof& proof,
+                     std::ostringstream& transcript,
+                     const FirstRound* first) {
+    if (!valid_statement(pp, statement, weights)) {
+        throw std::invalid_argument("invalid Bulletproofs++ statement");
+    }
+    respond_circuit(pp, statement.commitments.size(), witness, weights, std::move(state),
+                    proof, transcript, first);
+}
+
+void detail::respond_selected(const PublicParameters& pp,
+                              const Witness& witness,
+                              const ScalarVector& weights,
+                              ProverState&& state,
+                              Proof& proof,
+                              std::ostringstream& transcript,
+                              const FirstRound& first,
+                              const ZnElement* divisor) {
+    auto denominator = divisor ? *divisor : ZnElement();
+    respond_circuit(pp, selected_rows(pp, weights), witness, weights, std::move(state),
+                    proof, transcript, &first, divisor ? &denominator : nullptr);
+}
 
 bool detail::verify_embedded(const PublicParameters& pp,
                              const Statement& statement,
                              const ScalarVector& weights,
                              const Proof& proof,
-                             std::ostringstream& transcript) {
-    return valid_statement(pp, statement, weights) &&
-           verify_circuit(pp, statement, weights, proof, transcript);
+                             std::ostringstream& transcript,
+                             const FirstRound* first) {
+    return (!first || first->matches(pp, proof)) &&
+           valid_statement(pp, statement, weights) &&
+           verify_commitments(pp, statement, weights, proof, transcript, first);
+}
+
+bool detail::verify_selected(const PublicParameters& pp,
+                             const Selection& selection,
+                             const ScalarVector& weights,
+                             const Proof& proof,
+                             std::ostringstream& transcript,
+                             const FirstRound& first) {
+    const auto count = selected_rows(pp, weights);
+    if (!count || !first.matches(pp, proof) || !selection.append ||
+        !canonical(selection.divisor, pp) || selection.divisor.value.is_zero()) {
+        return false;
+    }
+
+    auto divisor = selection.divisor;
+    // Eq. (25) contributes 2*tau^3*V. For a positive interval the two rows give
+    //
+    //   V + lambda*(V - h*sum_j w_j) = (1 + lambda)*V - h*lambda*sum_j w_j.
+    //
+    // Since h = u, subtract the shift from p_s and include each base of V once.
+    const auto append = [&](auto& points, auto& scalars, ZnElement& p_s,
+                            ZnElement factor, const ScalarVector& powers) {
+        if (count == 2) {
+            auto sum = pp.ring_ctx->get_zero();
+            for (const auto& weight : weights) {
+                sum += weight;
+            }
+            const auto shifted = factor * powers[1];
+            p_s -= shifted * sum;
+            factor += shifted;
+        }
+        // The batch inversion has replaced x^m by x^(-m). Apply it only
+        // to the coefficient of G. The shift on h is already normalized.
+        factor *= divisor;
+        const auto size = points.size();
+        return selection.append(factor, points, scalars) && points.size() > size &&
+               points.size() == scalars.size();
+    };
+    return verify_circuit(pp, count, weights, proof, transcript, &first, append, &divisor);
 }
 
 Proof prove(const PublicParameters& pp,
@@ -782,7 +990,7 @@ bool verify(const PublicParameters& pp,
         return false;
     }
     auto transcript = transcript_for(pp, statement, context);
-    return verify_circuit(pp, statement, {}, proof, transcript);
+    return verify_commitments(pp, statement, {}, proof, transcript);
 }
 
 } // namespace taihang::zkp::range_proofs::bulletproof_plus_plus

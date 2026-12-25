@@ -48,7 +48,6 @@ bool valid_dimensions(const PublicParameters& pp) {
 // The proof with a prescribed weight also binds k, including k = 0.
 std::ostringstream initial_transcript(const PublicParameters& pp,
                                       const Relation& statement,
-                                      const ECPoint& a,
                                       std::string_view context) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
@@ -62,8 +61,18 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         out << pp.vector_g[i] << pp.vector_h[i];
     }
-    out << statement.p << a;
+    out << statement.p;
     return out;
+}
+
+// The parent proof includes A, T1 and T2 in this order. Reuse their
+// encodings as they enter the transcript of the binary proof.
+void append(std::ostringstream& transcript, const ECPoint& point, std::ostream* encoding) {
+    const auto start = transcript.view().size();
+    transcript << point;
+    if (encoding) {
+        *encoding << transcript.view().substr(start);
+    }
 }
 
 /**
@@ -75,27 +84,28 @@ ECPoint unblinded_commitment(const PublicParameters& pp,
                              const ZnElement& x,
                              const ZnElement& z,
                              const ScalarVector& y_inverse_power) {
-    const std::size_t length = pp.vector_length;
-    const ZnElement weight_term = statement.weight ? z * z : pp.ring_ctx->get_zero();
-
     // The inner-product basis is H'_i = H_i*y^(-i).
-    // In the original basis the shifts are -z on G_i and z on H_i,
-    // with an additional z^2*y^(-i) on H_i for a prescribed weight.
-    std::vector<const ECPoint*> points(2 * length + 3, nullptr);
-    ScalarVector scalars(2 * length + 3, pp.ring_ctx->get_zero());
-    for (std::size_t i = 0; i < length; ++i) {
-        points[i] = &pp.vector_g[i];
-        scalars[i] = -z;
-        points[length + i] = &pp.vector_h[i];
-        scalars[length + i] = z + weight_term * y_inverse_power[i];
+    // The factors y^i cancel in the shift of r(x). Collect the two
+    // constant shifts as z*(sum_i H_i - sum_i G_i).
+    ECPoint sum_g(pp.group_ctx), sum_h(pp.group_ctx);
+    for (std::size_t i = 0; i < pp.vector_length; ++i) {
+        sum_g.add_inplace(pp.vector_g[i]);
+        sum_h.add_inplace(pp.vector_h[i]);
     }
-    points[2 * length] = &statement.p;
-    scalars[2 * length] = pp.ring_ctx->get_one();
-    points[2 * length + 1] = &proof.a;
-    scalars[2 * length + 1] = x;
-    points[2 * length + 2] = &pp.u;
-    scalars[2 * length + 2] = -proof.mu;
-    return ec_point_msm(points, scalars);
+    const auto shift = sum_h - sum_g;
+    std::vector<const ECPoint*> points{&shift, &proof.a, &pp.u};
+    ScalarVector scalars{z, x, -proof.mu};
+    if (statement.weight) {
+        // A prescribed weight contributes z^2*sum_i H'_i.
+        const auto square = z * z;
+        points.reserve(pp.vector_length + 3);
+        scalars.reserve(pp.vector_length + 3);
+        for (std::size_t i = 0; i < pp.vector_length; ++i) {
+            points.push_back(&pp.vector_h[i]);
+            scalars.push_back(square * y_inverse_power[i]);
+        }
+    }
+    return statement.p + ec_point_msm(points, scalars);
 }
 
 /** Construct the public parameters of the inner-product argument. */
@@ -246,7 +256,8 @@ namespace detail {
 Proof prove(const PublicParameters& pp,
             const Relation& statement,
             const Witness& witness,
-            std::string_view context) {
+            std::string_view context,
+            std::ostream* encoding) {
     require(valid_dimensions(pp), "binary-vector parameter dimensions mismatch");
     require(witness.a.size() == pp.vector_length &&
             witness.b.size() == pp.vector_length,
@@ -273,7 +284,8 @@ Proof prove(const PublicParameters& pp,
         {}
     };
 
-    auto transcript = initial_transcript(pp, statement, proof.a, context);
+    auto transcript = initial_transcript(pp, statement, context);
+    append(transcript, proof.a, encoding);
     const ZnElement y = nonzero_challenge(transcript.str(), *pp.ring_ctx);
     transcript << y;
     const ZnElement z = nonzero_challenge(transcript.str(), *pp.ring_ctx);
@@ -302,7 +314,8 @@ Proof prove(const PublicParameters& pp,
     proof.t2 = ec_point_msm(pp.g, t2, pp.h, tau2);
 
     // Hash T1 and T2 before evaluating l(X) and r(X) at x.
-    transcript << proof.t1 << proof.t2;
+    append(transcript, proof.t1, encoding);
+    append(transcript, proof.t2, encoding);
     const ZnElement x = nonzero_challenge(transcript.str(), *pp.ring_ctx);
     ScalarVector l_x(length, zero);
     ScalarVector r_x(length, zero);
@@ -332,14 +345,19 @@ Proof prove(const PublicParameters& pp,
         {std::move(l_x), std::move(r_x)},
         y_inverse_power,
         e,
-        transcript.str());
+        transcript.view());
+    if (encoding) {
+        *encoding << proof.t << proof.tau << proof.mu;
+        aggregate::write_inner_product(*encoding, proof.inner_product);
+    }
     return proof;
 }
 
 bool verify(const PublicParameters& pp,
             const Relation& statement,
             const Proof& proof,
-            std::string_view context) {
+            std::string_view context,
+            std::ostream* encoding) {
     const multi_exponentiation::detail::ProofContext ctx{pp.group_ctx.get(), pp.ring_ctx.get()};
     if (!valid_dimensions(pp) || (statement.weight && *statement.weight > pp.vector_length) ||
         proof.inner_product.left.size() != pp.rounds ||
@@ -350,7 +368,8 @@ bool verify(const PublicParameters& pp,
         return false;
     }
     const ZnElement one = pp.ring_ctx->get_one();
-    auto transcript = initial_transcript(pp, statement, proof.a, context);
+    auto transcript = initial_transcript(pp, statement, context);
+    append(transcript, proof.a, encoding);
     const ZnElement y = nonzero_challenge(transcript.str(), *pp.ring_ctx);
     transcript << y;
     const ZnElement z = nonzero_challenge(transcript.str(), *pp.ring_ctx);
@@ -362,7 +381,8 @@ bool verify(const PublicParameters& pp,
     }
 
     // Equation (4) gives delta(y,z) = (z - z^2) * sum_i y^i.
-    transcript << proof.t1 << proof.t2;
+    append(transcript, proof.t1, encoding);
+    append(transcript, proof.t2, encoding);
     const ZnElement x = nonzero_challenge(transcript.str(), *pp.ring_ctx);
     ZnElement delta = (z - z * z) * sum_y;
 
@@ -391,8 +411,11 @@ bool verify(const PublicParameters& pp,
         make_inner_product_parameters(pp);
     const inner_product::Statement ip_statement{ec_point_msm(
         p, one, ip_pp.u, e * proof.t)};
+    if (encoding) {
+        *encoding << proof.t << proof.tau << proof.mu;
+    }
     return aggregate::verify_scaled_inner_product(
-        ip_pp, ip_statement, proof.inner_product, y_inverse_power, e, transcript.str());
+        ip_pp, ip_statement, proof.inner_product, y_inverse_power, e, transcript.view(), encoding);
 }
 
 } // namespace detail
