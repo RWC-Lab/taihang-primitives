@@ -54,31 +54,10 @@ Bounded exponential decryption uses Taihang's configurable BSGS solver.
 | --- | --- |
 | Sigma/Fiat-Shamir proofs | Discrete-log knowledge and discrete-log equality, vector commitments to bits, multi-exponentiation, and homomorphism evaluation |
 | Encryption statements | Twisted-ElGamal plaintext knowledge, multi-recipient plaintext equality, and ciphertext well-formedness |
-| Proofs of partial knowledge | Homogeneous and heterogeneous k-out-of-n proofs and their range proofs |
-| Range proofs | Aggregated Bulletproofs and Bulletproofs++, including range proofs for values committed as a weighted sum |
-| Arguments | Inner-product argument and weighted norm linear argument |
+| Range proofs | Inner-product argument and weighted norm linear argument, aggregated Bulletproofs and Bulletproofs++ range proofs |
 | Composed range proofs | Twisted-ElGamal interval proofs from plaintext-knowledge or secret-key-knowledge witnesses |
 
-The k-out-of-n proofs follow *k-out-of-n Proofs and Applications to
-Privacy-Preserving Cryptocurrencies*. The homogeneous construction proves
-knowledge of openings of k out of n commitments. The heterogeneous
-construction proves knowledge of preimages under k out of n public
-homomorphisms. For an aggregate commitment to a weighted sum, the range
-proof establishes that each value lies in the prescribed interval.
-
-Bulletproofs++ uses a reciprocal argument to check the base-16 digits of
-the committed values and a weighted norm linear argument to compress the
-proof. The P-256 implementation supports bit lengths from 4 to 64 in
-multiples of four. `bulletproof_plus_plus` takes one Pedersen commitment
-per value. `aggregate_bulletproof_plus_plus` takes a single commitment to
-a weighted sum. The homogeneous and heterogeneous k-out-of-n range proofs
-provide `setup()` for Bulletproofs and `setup_bp_plus_plus()` for Bulletproofs++.
-In the homogeneous k-out-of-n and 1-out-of-n range proofs, both verifiers
-substitute the index polynomials directly into the range proof equation.
-Version 2 of the homogeneous Bulletproofs++ transcript binds the selection
-proof in place of the encoded aggregate commitment. Version 1 proofs have
-the same size but require regeneration.
-
+The library also provides homogeneous and heterogeneous k-out-of-n proofs and their range proofs.
 Proof APIs use explicit `PublicParameters`, `Statement`, `Witness`, and `Proof`
 types. Fiat-Shamir proofs use Taihang's default cryptographic hash and accept
 optional associated context where binding to an outer protocol is required.
@@ -179,22 +158,6 @@ executable directly from the build directory, for example:
 ./build-release/bench_alsz_ote
 ```
 
-`bench_bullet_proof_plus_plus` accepts the iteration count, warm-up count,
-bit length, number of commitments, thread count, and protocol (`BP`, `BP++`,
-or `both`). The default `both` uses the same commitments for both proofs.
-For Bulletproofs the bit length and commitment count must be powers of two.
-Run each protocol in a separate process to compare peak resident memory.
-
-`bench_homogeneous_koon_range_proof --paired` accepts the iteration count and
-warm-up count. It runs the Table 3 comparison on one thread, rotating the
-order of the proofs on the same commitments. H denotes the homogeneous
-k-out-of-n proof, R the range proof (BP or BP++), and C the combined proof.
-Each rate is C / (H + R), using median times or serialized sizes in bytes.
-The program reports the clock used on standard error and writes CSV to
-standard output.
-
-`bench_partial_knowledge` accepts the iteration count, n, and k.
-
 Benchmarks report implementation throughput or latency, not protocol security.
 Results are machine- and parameter-dependent and should be reproduced on the
 target platform.
@@ -220,7 +183,7 @@ int main() {
         taihang::pke::elgamal::encrypt(pp, public_key, message);
 
     taihang::ECPoint recovered =
-        taihang::pke::elgamal::decrypt(pp, secret_key, ciphertext);
+        taihang::pke::elgamal::decrypt(secret_key, ciphertext);
     return recovered == message ? 0 : 1;
 }
 ```
@@ -248,10 +211,9 @@ The legacy `taihang_protocols` library target remains available.
   `NDEBUG`. Required runtime work must not be placed inside an assertion.
 - Stream deserialization of points, scalars, ciphertexts, and proofs requires
   context-dependent destination members to be initialized before reading.
-- The proofs of partial knowledge and their embedded arguments encode vector
-  lengths as eight-byte little-endian integers. The standalone inner-product
-  argument retains its native byte order. Both parties must use the same
-  `taihang::config::use_point_compression` setting for proofs and transcripts.
+  Proofs of partial knowledge and their embedded arguments encode vector
+  lengths as eight-byte little-endian integers. Both parties must use the
+  same `taihang::config::use_point_compression` setting.
 - Network protocols expose separate sender/server and receiver/client roles.
   Both peers must use identical public parameters and framing expectations.
 - Security parameters, set-size bounds, message ranges, and thread counts are
