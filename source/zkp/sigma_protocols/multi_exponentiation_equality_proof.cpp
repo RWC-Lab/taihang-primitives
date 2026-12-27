@@ -136,8 +136,7 @@ Proof prove(const PublicParameters& pp,
             const Statement& statement,
             const Witness& witness,
             std::string_view context) {
-    const std::size_t rounds =
-        folding_rounds(pp.vector_length);
+    const std::size_t rounds = folding_rounds(pp.vector_length);
     require(is_pow2(pp.vector_length) &&
             pp.g.size() == pp.vector_length &&
             pp.p.size() == pp.vector_length &&
@@ -178,16 +177,19 @@ Proof prove(const PublicParameters& pp,
             scalars[i] = current_a[half + i];
         }
         proof.left_g[round] = ec_point_msm(points, scalars);
+
         for (std::size_t i = 0; i < half; ++i) {
             points[i] = &current_g[half + i];
             scalars[i] = current_a[i];
         }
         proof.right_g[round] = ec_point_msm(points, scalars);
+
         for (std::size_t i = 0; i < half; ++i) {
             points[i] = &current_p[i];
             scalars[i] = current_a[half + i];
         }
         proof.left_p[round] = ec_point_msm(points, scalars);
+        
         for (std::size_t i = 0; i < half; ++i) {
             points[i] = &current_p[half + i];
             scalars[i] = current_a[i];

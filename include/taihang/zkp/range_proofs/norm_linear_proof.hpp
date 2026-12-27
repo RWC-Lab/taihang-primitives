@@ -12,11 +12,12 @@
  *
  *   C' = C + gamma*X + (gamma^2 - 1)*R.
  *
- * The prover folds the even and odd coordinates of both vectors and
- * replaces rho by rho^2. Once fewer than six scalars remain, the prover
- * sends them to the verifier.
- * This argument provides compression only. In a range proof the outer
- * protocol masks the witness before invoking the argument.
+ * The prover folds the even and odd coordinates of both vectors 
+ * and replaces rho by rho^2. 
+ * Once fewer than six scalars remain, the prover sends them to the verifier.
+ * This argument provides compression only. 
+ * In a range proof the outer protocol masks the witness 
+ * before invoking the argument.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_NORM_LINEAR_PROOF_HPP
@@ -35,29 +36,29 @@ namespace taihang::zkp::range_proofs::norm_linear {
 
 /** @brief Generator bases for the norm and linear terms. */
 struct PublicParameters {
-    /// OpenSSL curve identifier for P-256.
+    // OpenSSL curve identifier for P-256.
     int curve_id = 0;
 
-    /// Shared elliptic-curve context and scalar field modulo the group order.
+    // Shared elliptic-curve context and scalar field modulo the group order.
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
 
-    /// Generator carrying sigma.
+    // Generator carrying sigma.
     ECPoint u;
 
-    /// Generator basis for the norm vector n.
+    // Generator basis for the norm vector n.
     std::vector<ECPoint> vector_g;
 
-    /// Generator basis for the linear vector l.
+    // Generator basis for the linear vector l.
     std::vector<ECPoint> vector_h;
 };
 
 /** @brief Commitment C, coefficients of l, and square root of the weight. */
 struct Statement {
     ECPoint commitment;
-    /// One public coefficient for each entry of the linear witness l.
+    // One public coefficient for each entry of the linear witness l.
     std::vector<ZnElement> c;
-    /// The first norm coordinate has weight rho^2, the next rho^4, and so on.
+    // The first norm coordinate has weight rho^2, the next rho^4, and so on.
     ZnElement rho;
 };
 
@@ -69,11 +70,11 @@ struct Witness {
 
 /** @brief Commitments X and R for each round and the final opening. */
 struct Proof {
-    /// Coefficients of gamma and gamma^2 - 1 in the folded commitment.
+    // Coefficients of gamma and gamma^2 - 1 in the folded commitment.
     std::vector<ECPoint> x;
     std::vector<ECPoint> r;
 
-    /// The two folded vectors contain fewer than six scalars in total.
+    // The two folded vectors contain fewer than six scalars in total.
     std::vector<ZnElement> l;
     std::vector<ZnElement> n;
 
@@ -101,8 +102,8 @@ Proof initialize_proof(const PublicParameters& pp);
 /**
  * @brief Prove the weighted norm linear relation by symmetric folding.
  *
- * The statement and optional context precede the first X and R in the
- * Fiat-Shamir transcript. A direct opening of fewer than six scalars
+ * The statement and optional context precede the first X and R in the Fiat-Shamir transcript.
+ * A direct opening of fewer than six scalars 
  * has no challenge and discloses both vectors independently of context.
  */
 Proof prove(const PublicParameters& pp,
@@ -127,14 +128,13 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group,
                        std::size_t linear_length);
 
 /** @brief Initialize a proof using a prefix of the norm generators. */
-Proof initialize_proof(const PublicParameters& pp,
-                       std::size_t norm_length);
+Proof initialize_proof(const PublicParameters& pp, std::size_t norm_length);
 
 /**
  * @brief Derive successive challenges from an append-only transcript.
  *
- * Each digest includes the entire parent transcript. Keep the running hash
- * between calls and finalize a copy for the current challenge.
+ * Each digest includes the entire parent transcript. 
+ * Keep the running hash between calls and finalize a copy for the current challenge.
  */
 class Transcript {
 public:
@@ -153,8 +153,8 @@ private:
 /**
  * @brief Derive and append a nonzero Fiat-Shamir challenge.
  *
- * Exclude -1, ..., -excluded_negatives when the reciprocal argument
- * requires a nonzero denominator for every digit.
+ * Exclude -1, ..., -excluded_negatives 
+ * when the reciprocal argument requires a nonzero denominator for every digit.
  */
 ZnElement challenge(std::ostringstream& transcript, const Zn& ring,
                     std::string_view label, unsigned excluded_negatives = 0);
@@ -165,8 +165,8 @@ std::istream& read_point(std::istream& is, ECPoint& point);
 /**
  * @brief Prove an opening determined by the parent transcript.
  *
- * The parent binds the public parameters and all inputs determining C,
- * rho and c. The norm vector uses the first witness.n.size() generators.
+ * The parent binds the public parameters and all inputs determining C, rho and c. 
+ * The norm vector uses the first witness.n.size() generators.
  */
 Proof prove_embedded(const PublicParameters& pp,
                      const std::vector<ZnElement>& c,
@@ -177,8 +177,8 @@ Proof prove_embedded(const PublicParameters& pp,
 /**
  * @brief Verify an opening of C = u*p_s + <G, p_n> + <points, scalars>.
  *
- * Absorb the public polynomial evaluations and the remaining terms of C
- * into the final MSM. The length of p_n determines the active generators.
+ * Absorb the public polynomial evaluations and the remaining terms of C into the final MSM.
+ * The length of p_n determines the active generators.
  */
 bool verify_embedded(const PublicParameters& pp,
                      const std::vector<ZnElement>& c,
@@ -192,8 +192,8 @@ bool verify_embedded(const PublicParameters& pp,
 
 /**
  * @brief Check the same opening with the points already bound by a range proof.
- * @pre The parent has checked curve membership of every input point before
- *      deriving its challenges. All points remain fixed during verification.
+ * @pre The parent has checked curve membership of every input point before deriving its challenges. 
+        All points remain fixed during verification.
  */
 bool verify_with_checked_points(const PublicParameters& pp,
                                 const std::vector<ZnElement>& c,

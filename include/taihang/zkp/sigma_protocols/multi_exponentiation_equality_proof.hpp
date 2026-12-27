@@ -8,7 +8,8 @@
  *   P = sum_i p_i * a_i
  *
  * with the same exponent vector a.
- * The prover folds both generator bases with a common Fiat-Shamir challenge in each round.
+ * The prover folds both generator bases 
+ * with a common Fiat-Shamir challenge in each round.
  * The verifier checks both equations against the same final scalar.
  *
  * As in the single multi-exponentiation argument,

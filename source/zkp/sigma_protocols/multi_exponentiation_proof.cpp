@@ -36,7 +36,8 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
                                       std::string_view context) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "taihang/multi-exponentiation/v1/" << pp.curve_id << '/' << pp.vector_length
+    out << "taihang/multi-exponentiation/v1/" 
+        << pp.curve_id << '/' << pp.vector_length
         << '/' << context.size() << '/' << context << statement.g;
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         out << pp.g[i];

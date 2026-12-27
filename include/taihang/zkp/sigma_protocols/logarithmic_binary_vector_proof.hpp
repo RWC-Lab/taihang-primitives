@@ -144,7 +144,7 @@ namespace detail {
  */
 struct Relation {
     const ECPoint& p;
-    /// An absent weight imposes only the bit constraints. Zero specifies the all-zero vector.
+    // An absent weight imposes only the bit constraints. Zero specifies the all-zero vector.
     std::optional<std::size_t> weight;
 };
 

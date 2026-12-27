@@ -130,8 +130,8 @@ std::istream& operator>>(std::istream& is, Proof& proof) {
     return is;
 }
 
-// The bit vector has length n for every k. Its inner-product proof therefore contains log_2(n)
-// pairs of points even when k is small.
+// The bit vector has length n for every k.
+// Its inner-product proof therefore contains log_2(n) pairs of points even when k is small.
 Proof initialize_proof(const PublicParameters& pp) {
     const std::shared_ptr<ECGroup> group = pp.group_ctx;
     const std::shared_ptr<Zn> ring = pp.ring_ctx;
@@ -272,8 +272,9 @@ bool verify(const PublicParameters& pp,
     const std::shared_ptr<Zn> ring = pp.ring_ctx;
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
-    // Replay the challenges in order. E is a point fixed before x, whereas e is the scalar
-    // used to scale u after the four responses are known.
+    // Replay the challenges in order. 
+    // E is a point fixed before x,
+    // whereas e is the scalar used to scale u after the four responses are known.
     append_first(transcript, pp, statement, proof, context);
     const ZnElement y = nonzero_challenge(transcript.str(), *ring);
     transcript << y;

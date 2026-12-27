@@ -106,8 +106,8 @@ bool detail::FirstRound::initialize(const PublicParameters& pp, const Proof& pro
 }
 
 bool detail::FirstRound::matches(const PublicParameters& pp, const Proof& proof) const {
-    // The prover fills C_R and C_S in the second round. Only the four points
-    // already included in the first challenge must retain their original values.
+    // The prover fills C_R and C_S in the second round. 
+    // Only the four points already included in the first challenge must retain their original values.
     if (parameters != &pp || argument != &proof || points.size() != 4 ||
         pp.group_ctx.get() != points.front().group_ctx || pp.ring_ctx.get() != ring ||
         pp.range_bits != range_bits || pp.max_aggregation != max_aggregation ||
@@ -161,8 +161,8 @@ bool valid_rows(const PublicParameters& pp, std::size_t count, const ScalarVecto
     });
 }
 
-// The selection argument uses the whole circuit. For the interval [1, 2^b)
-// the same weights apply to the second row of values v_j - 1.
+// The selection argument uses the whole circuit. 
+// For the interval [1, 2^b), the same weights apply to the second row of values v_j - 1.
 std::size_t selected_rows(const PublicParameters& pp, const ScalarVector& weights) {
     if (weights.empty() || pp.max_aggregation % weights.size() != 0) {
         return 0;
@@ -238,8 +238,9 @@ std::array<ZnElement, N> digit_denominators(const ZnElement& alpha) {
     return values;
 }
 
-// Montgomery's trick. At step i the accumulator is the inverse of the
-// product through i. The preceding prefix leaves just 1 / values[i].
+// Montgomery's trick. 
+// At step i the accumulator is the inverse of the product through i. 
+// The preceding prefix leaves just 1 / values[i].
 template <std::size_t N>
 std::array<ZnElement, N> batch_invert(const std::array<ZnElement, N>& values,
                                       ZnElement* divisor = nullptr) {
@@ -268,16 +269,16 @@ std::array<ZnElement, N> batch_invert(const std::array<ZnElement, N>& values,
 // The prover and verifier construct these public coefficients in the same order.
 // No digit, multiplicity or blinding factor is needed to evaluate them.
 struct Circuit {
-    ScalarVector value_weights; ///< lambda^i * w_j for each digit block.
-    ScalarVector input_weights; ///< 1, lambda, ..., lambda^(M-1) for the M input points.
-    ScalarVector weights;       ///< mu, ..., mu^N.
-    /// p_n(T) = v + T*r + T^2*l + T^3*o.
+    ScalarVector value_weights; // lambda^i * w_j for each digit block.
+    ScalarVector input_weights; // 1, lambda, ..., lambda^(M-1) for the M input points.
+    ScalarVector weights;       // mu, ..., mu^N.
+    // p_n(T) = v + T*r + T^2*l + T^3*o.
     ScalarVector v;
     ScalarVector r;
     ScalarVector l;
     ScalarVector o;
-    ScalarVector shape;         ///< Constant term of c(T).
-    ZnElement affine;           ///< Coefficient of T^3 in p_s - ||p_n||^2.
+    ScalarVector shape;         // Constant term of c(T).
+    ZnElement affine;           // Coefficient of T^3 in p_s - ||p_n||^2.
 };
 
 Circuit circuit(const PublicParameters& pp, std::size_t inputs, const ScalarVector& weights,
@@ -377,8 +378,8 @@ ZnElement random_scalar(const Zn& ring) {
     return x;
 }
 
-// Eq. (22) fixes the zero coordinates of each blinding vector. In particular
-// r_O[4], r_L[3] and r_R[2] do not contribute to the coefficient of T^3.
+// Eq. (22) fixes the zero coordinates of each blinding vector. 
+// In particular r_O[4], r_L[3] and r_R[2] do not contribute to the coefficient of T^3.
 struct BlindingPattern {
     std::size_t gap;
     std::size_t last;
@@ -401,8 +402,8 @@ Blinding blinding(const Zn& ring, BlindingPattern pattern) {
 
 ECPoint commit(const PublicParameters& pp, const Opening& opening, std::size_t used,
                BlindingPattern pattern, const ZnElement* linear = nullptr) {
-    // Omit only the slots fixed to zero by Eq. (22). Keep the same
-    // single-scalar multiplications for all witnesses of a given size.
+    // Omit only the slots fixed to zero by Eq. (22). 
+    // Keep the same single-scalar multiplications for all witnesses of a given size.
     const auto& bases = pp.norm;
     auto point = pp.h * opening.r[0];
     for (std::size_t i = 1; i < kLinearLength; ++i) {
@@ -460,7 +461,8 @@ std::vector<unsigned> decompose(const PublicParameters& pp, const ScalarVector& 
         }
     }
 
-    // Store only m_1,...,m_15. The public number of digits minus their sum gives m_0,
+    // Store only m_1,...,m_15. 
+    // The public number of digits minus their sum gives m_0,
     // including leading zero digits.
     for (std::size_t j = 1; j < kBase; ++j) {
         output.n[j - 1] = ZnElement(pp.ring_ctx, BigInt(counts[j]));
@@ -628,7 +630,8 @@ norm_linear::Witness opening_at(const Evaluation& e, const Challenges& ch,
                         e.tau * left.n[k] + e.square * right.n[k];
     }
 
-    // The scalar r[0] multiplies u. Slots r[1],...,r[7] multiply H_0,...,H_6,
+    // The scalar r[0] multiplies u. 
+    // Slots r[1],...,r[7] multiply H_0,...,H_6,
     // leaving H_7 for the independent linear mask in C_S.
     for (std::size_t j = 1; j < kLinearLength; ++j) {
         witness.l[j - 1] = e.inverse * mask.r[j] + ch.delta * output.r[j] +
@@ -671,8 +674,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
             g, h, std::move(norm)};
 }
 
-// Use the actual number of values to recover
-// the number of folding rounds and the lengths of the two final vectors.
+// Use the actual number of values 
+// to recover the number of folding rounds and the lengths of the two final vectors.
 Proof initialize_proof(const PublicParameters& pp,
                        std::size_t aggregation) {
     if (!valid_parameters(pp, aggregation)) {
@@ -745,8 +748,8 @@ detail::ProverState detail::prepare(const PublicParameters& pp,
 
 namespace {
 
-// The row commitments are fixed by the transcript. Only their openings
-// enter the calculation of C_R, C_S and the norm witness.
+// The row commitments are fixed by the transcript. 
+// Only their openings enter the calculation of C_R, C_S and the norm witness.
 void respond_circuit(const PublicParameters& pp, std::size_t inputs,
                      const Witness& witness, const ScalarVector& weights,
                      detail::ProverState&& state, Proof& proof,
@@ -785,8 +788,8 @@ void respond_circuit(const PublicParameters& pp, std::size_t inputs,
 
     const auto ch = circuit_challenges(rounds, proof, alpha);
 
-    // The prover needs the digit reciprocals before C_R. The remaining
-    // denominators of the circuit and the mask are now available together.
+    // The prover needs the digit reciprocals before C_R. 
+    // The remaining denominators of the circuit and the mask are now available together.
     const auto [mu_inverse, delta_inverse, beta_inverse] =
         batch_invert(std::array{ch.rho * ch.rho, ch.delta, ch.beta});
     const auto rows = circuit(pp, inputs, weights, ch, inverse, mu_inverse, delta_inverse);
@@ -796,8 +799,8 @@ void respond_circuit(const PublicParameters& pp, std::size_t inputs,
     const auto value = aggregate(rows.value_weights, witness.values);
     auto randomness = aggregate(rows.input_weights, witness.randomness);
     if (divisor) {
-        // Both value rows have the same denominator x^m. Its reciprocal
-        // was obtained with the digit reciprocals before C_R.
+        // Both value rows have the same denominator x^m. 
+        // Its reciprocal was obtained with the digit reciprocals before C_R.
         randomness *= *divisor;
     }
 
@@ -834,8 +837,8 @@ bool verify_circuit(const PublicParameters& pp, std::size_t count,
     const auto ch = circuit_challenges(rounds, proof, alpha);
     const auto tau = evaluation_challenge(rounds, proof.c_s);
 
-    // The verifier has C_R and C_S. Invert alpha + j, mu, delta and tau
-    // together after deriving the challenges in transcript order.
+    // The verifier has C_R and C_S. 
+    // Invert alpha + j, mu, delta and tau together after deriving the challenges in transcript order.
     auto denominators = digit_denominators<kBase + 3>(alpha);
     denominators[kBase] = ch.rho * ch.rho;
     denominators[kBase + 1] = ch.delta;
@@ -859,9 +862,9 @@ bool verify_circuit(const PublicParameters& pp, std::size_t count,
         return false;
     }
 
-    // The statement or selection verifier checked the input points, and each
-    // circuit commitment was checked before its challenge. Include the terms
-    // of C(tau) in the MSM for the folded opening.
+    // The statement or selection verifier checked the input points,
+    // and each circuit commitment was checked before its challenge. 
+    // Include the terms of C(tau) in the MSM for the folded opening.
     return norm_linear::detail::verify_with_checked_points(
         pp.norm, e.c, ch.rho, p_s, e.p_n, std::move(points), std::move(scalars),
         proof.norm, transcript.view());
@@ -953,8 +956,9 @@ bool detail::verify_selected(const PublicParameters& pp,
             p_s -= shifted * sum;
             factor += shifted;
         }
-        // The batch inversion has replaced x^m by x^(-m). Apply it only
-        // to the coefficient of G. The shift on h is already normalized.
+        // The batch inversion has replaced x^m by x^(-m). 
+        // Apply it only to the coefficient of G. 
+        // The shift on h is already normalized.
         factor *= divisor;
         const auto size = points.size();
         return selection.append(factor, points, scalars) && points.size() > size &&

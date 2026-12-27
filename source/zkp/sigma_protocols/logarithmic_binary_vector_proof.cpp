@@ -65,8 +65,8 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
     return out;
 }
 
-// The parent proof includes A, T1 and T2 in this order. Reuse their
-// encodings as they enter the transcript of the binary proof.
+// The parent proof includes A, T1 and T2 in this order. 
+// Reuse their encodings as they enter the transcript of the binary proof.
 void append(std::ostringstream& transcript, const ECPoint& point, std::ostream* encoding) {
     const auto start = transcript.view().size();
     transcript << point;
@@ -85,8 +85,8 @@ ECPoint unblinded_commitment(const PublicParameters& pp,
                              const ZnElement& z,
                              const ScalarVector& y_inverse_power) {
     // The inner-product basis is H'_i = H_i*y^(-i).
-    // The factors y^i cancel in the shift of r(x). Collect the two
-    // constant shifts as z*(sum_i H_i - sum_i G_i).
+    // The factors y^i cancel in the shift of r(x). 
+    // Collect the two constant shifts as z*(sum_i H_i - sum_i G_i).
     ECPoint sum_g(pp.group_ctx), sum_h(pp.group_ctx);
     for (std::size_t i = 0; i < pp.vector_length; ++i) {
         sum_g.add_inplace(pp.vector_g[i]);

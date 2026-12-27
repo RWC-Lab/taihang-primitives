@@ -60,8 +60,9 @@ ZnElement derive_challenge(const PublicParameters& pp,
     // Only the standalone proof derives x here.
     std::ostringstream transcript;
     transcript.imbue(std::locale::classic());
-    transcript << "taihang/linear-binary-vector/v1/" << pp.curve_id << '/'
-               << pp.vector_length << '/' << context.size() << '/' << context << pp.h;
+    transcript << "taihang/linear-binary-vector/v1/" 
+               << pp.curve_id << '/' << pp.vector_length 
+               << '/' << context.size() << '/' << context << pp.h;
     for (const auto& generator : pp.vector_g) {
         transcript << generator;
     }

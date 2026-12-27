@@ -46,7 +46,8 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
                                       std::string_view context) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "taihang/amortized-homomorphism/v1/" << pp.curve_id << '/'
+    out << "taihang/amortized-homomorphism/v1/" 
+        << pp.curve_id << '/'
         << pp.statement_count << '/' << pp.threshold << '/'
         << context.size() << '/' << context << pp.g << pp.u;
     for (const auto& generator : pp.vector_g) {
@@ -54,8 +55,8 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
     }
     out << statement.p;
 
-    // The order of c_1,...,c_n determines both the evaluation points of q and the powers
-    // of rho used to combine the n equations.
+    // The order of c_1,...,c_n determines both the evaluation points of q 
+    // and the powers of rho used to combine the n equations.
     for (const auto& point : statement.c) {
         out << point;
     }
@@ -66,8 +67,9 @@ std::ostringstream initial_transcript(const PublicParameters& pp,
 std::vector<ECPoint> batched_bases(const PublicParameters& pp,
                                    const Statement& statement,
                                    const ScalarVector& rho_power) {
-    // Collect the coefficient of each coordinate of y in the weighted sum of the n
-    // homomorphisms. The result is a single map on the opening of P.
+    // Collect the coefficient of each coordinate of y 
+    // in the weighted sum of the n homomorphisms. 
+    // The result is a single map on the opening of P.
     const std::size_t n = pp.statement_count;
     const std::size_t degree = n - pp.threshold;
     const ZnElement zero = pp.ring_ctx->get_zero();
@@ -173,8 +175,8 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
     return pp;
 }
 
-// The number of folded coordinates is determined by the padded commitment basis, independently
-// of the number of nonzero entries in y.
+// The number of folded coordinates is determined by the padded commitment basis,
+// independently of the number of nonzero entries in y.
 Proof initialize_proof(const PublicParameters& pp) {
     return {ECPoint(pp.group_ctx), ECPoint(pp.group_ctx), ZnElement(pp.ring_ctx),
             {std::vector<ECPoint>(pp.rounds, ECPoint(pp.group_ctx)),

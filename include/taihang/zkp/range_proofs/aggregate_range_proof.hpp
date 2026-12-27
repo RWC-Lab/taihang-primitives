@@ -33,16 +33,16 @@ namespace taihang::zkp::range_proofs::aggregate_range {
 /** @brief Generator bases and arithmetic contexts for the aggregate range proof. */
 struct PublicParameters {
     int curve_id = 0;
-    /// Bits per value, number of values, and padded inner-product length.
+    // Bits per value, number of values, and padded inner-product length.
     std::size_t range_bits = 0;
     std::size_t value_count = 0;
     std::size_t vector_length = 0;
     std::size_t rounds = 0;
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
-    ECPoint g; ///< Blinding base of V.
-    ECPoint h; ///< Value base of V.
-    ECPoint u; ///< Generator carrying the scalar inner product.
+    ECPoint g; // Blinding base of V.
+    ECPoint h; // Value base of V.
+    ECPoint u; // Generator carrying the scalar inner product.
     std::vector<ECPoint> vector_g;
     std::vector<ECPoint> vector_h;
 };
@@ -56,18 +56,18 @@ struct Statement {
 /** @brief Values v_j in weight order and the blinding factor r opening V. */
 struct Witness {
     std::vector<ZnElement> values;
-    ZnElement randomness; ///< Blinding factor of the aggregate commitment.
+    ZnElement randomness; // Blinding factor of the aggregate commitment.
 };
 
 /** @brief Commitments, scalar responses, and logarithmic inner-product proof. */
 struct Proof {
-    /// Commitments A and S to the bit vectors and their masks.
+    // Commitments A and S to the bit vectors and their masks.
     ECPoint a;
     ECPoint s;
-    /// Commitments T1 and T2 to the nonconstant coefficients of t(X).
+    // Commitments T1 and T2 to the nonconstant coefficients of t(X).
     ECPoint t1;
     ECPoint t2;
-    /// Blinding responses taux and mu and evaluation t(x).
+    // Blinding responses taux and mu and evaluation t(x).
     ZnElement taux;
     ZnElement mu;
     ZnElement t;
@@ -146,8 +146,8 @@ bool verify(const PublicParameters& pp,
  * The prover computes V from the values and their individual blinding factors.
  * In the heterogeneous k-out-of-n range proof, unselected indices contribute zero to both sums.
  *
- * @note The parent protocol proves that the aggregate and its own
- * commitment open to the same values.
+ * @note The parent protocol proves that the aggregate 
+ * and its own commitment open to the same values.
  */
 DelayedProof prove_delayed(const PublicParameters& pp,
                            const std::vector<ZnElement>& values,
@@ -157,8 +157,8 @@ DelayedProof prove_delayed(const PublicParameters& pp,
 /**
  * @brief Verify the range proof for the aggregate included in @p proof.
  *
- * The parent verifier checks the homomorphism equation relating the
- * aggregate to the parent statement.
+ * The parent verifier checks the homomorphism equation 
+ * relating the aggregate to the parent statement.
  */
 bool verify_delayed(const PublicParameters& pp,
                     const DelayedProof& proof,
@@ -191,10 +191,10 @@ bool valid_proof(const PublicParameters& pp, const Proof& proof);
 
 /** @brief Private bit vectors, masks, and blinding factors of A and S. */
 struct ProverState {
-    /// Concatenated bit decompositions and their componentwise difference from 1.
+    // Concatenated bit decompositions and their componentwise difference from 1.
     ScalarVector a_left;
     ScalarVector a_right;
-    /// Coefficients of X in the masked bit vectors before weighting by powers of y.
+    // Coefficients of X in the masked bit vectors before weighting by powers of y.
     ScalarVector s_left;
     ScalarVector s_right;
     ZnElement alpha;
@@ -285,8 +285,8 @@ using AppendAggregate = std::function<bool(const ZnElement& scale,
 
 /**
  * @brief Verify the range equation for V = G / x_1^m.
- * @pre The selection transcript fixes G before the batching challenge. The parent
- *      checks the proof and its input points and verifies the other selection equation.
+ * @pre The selection transcript fixes G before the batching challenge. 
+ *      The parent checks the proof and its input points and verifies the other selection equation.
  * @param divisor The value x_1^m, or null if G is already normalized.
  */
 bool verify_selected(const PublicParameters& pp,

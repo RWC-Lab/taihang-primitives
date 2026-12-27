@@ -74,8 +74,8 @@ ZnElement derive_challenge(const PublicParameters& pp,
         transcript << point;
     }
 
-    // Append B and the first messages of the bit proof, followed by D_0,...,D_{m-1}
-    // in increasing order of degree.
+    // Append B and the first messages of the bit proof,
+    // followed by D_0,...,D_{m-1} in increasing order of degree.
     transcript << proof.index_commitment << proof.linear_binary.a
                << proof.linear_binary.c << proof.linear_binary.d;
     for (const ECPoint& point : proof.correction_commitments) {
@@ -97,8 +97,8 @@ std::size_t selector_count(std::size_t bits) {
 namespace detail {
 
 // For f_b(X) = alpha_b + l_b*X, choose f_b or X - f_b according to bit b of j.
-// Store [X^d]p_j(X) at (d, j) for d < m. The leading term selects l and is left out
-// of the correction commitments.
+// Store [X^d]p_j(X) at (d, j) for d < m. 
+// The leading term selects l and is left out of the correction commitments.
 std::vector<Scalars> selector_coefficients(std::span<const ZnElement> bits,
                                           std::span<const ZnElement> masks) {
     const auto m = bits.size();
@@ -177,8 +177,8 @@ PublicParameters setup(int curve_id, std::size_t statement_count) {
     return pp;
 }
 
-// There is one bit response and one correction point per bit of the index, independently
-// of the position selected by the prover.
+// There is one bit response and one correction point per bit of the index,
+// independently of the position selected by the prover.
 Proof initialize_proof(const PublicParameters& pp) {
     if (!valid_parameters(pp)) {
         throw std::invalid_argument("invalid GK parameters");
@@ -253,8 +253,8 @@ Proof prove(const PublicParameters& pp,
     Proof proof{ec_point_msm(pp.index_g, index.a) + pp.g * index.r,
                 {state.a, state.c, state.d, {}, zero, zero}, {}, zero};
 
-    // Only p_l(X) has leading coefficient one. The coefficient of X^m in sum_j
-    // C_j*p_j(X) is therefore C_l.
+    // Only p_l(X) has leading coefficient one.
+    // The coefficient of X^m in sum_j C_j*p_j(X) is therefore C_l.
     auto coefficients = detail::selector_coefficients(index.a, state.alpha);
     std::vector<const ECPoint*> points;
     points.reserve(pp.statement_count + 1);

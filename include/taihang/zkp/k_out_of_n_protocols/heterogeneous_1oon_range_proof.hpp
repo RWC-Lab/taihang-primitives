@@ -7,8 +7,6 @@
  * and proves that one specified coordinate lies in [0, 2^range_bits).
  * Each F_j has two inputs and two outputs.
  *
- * In Figure 8, (a, b) is the inverse secret key and the updated balance.
- * A single commitment V suffices for the range proof on b.
  * The two output equations and the equation for V
  * are combined into one homomorphism on the vector committed in P.
  *****************************************************************************/
@@ -39,7 +37,7 @@ using nizk::fixed_weight_binary_vector::SelectorOpening;
  */
 struct PublicParameters {
     SelectorParameters selector;
-    /// Index of the bounded coordinate in the preimage (a, b).
+    // Index of the bounded coordinate in the preimage (a, b).
     std::size_t range_coordinate = 0;
     nizk::homomorphism_evaluation::PublicParameters commitment;
     nizk::multi_exponentiation::PublicParameters consistency;
@@ -48,7 +46,7 @@ struct PublicParameters {
 
 /** @brief Public homomorphisms, their images, and the commitment S to the index. */
 struct Statement {
-    /// Bases of the two rows of F_j in row-major order.
+    // Bases of the two rows of F_j in row-major order.
     std::vector<std::array<ECPoint, 4>> bases;
     std::vector<std::array<ECPoint, 2>> outputs;
     Selector selector;
@@ -57,7 +55,7 @@ struct Statement {
 /** @brief Opening of S and preimage of the corresponding public image. */
 struct Witness {
     SelectorOpening opening;
-    /// The proof bounds preimage[range_coordinate] and uses both entries in F_j.
+    // The proof bounds preimage[range_coordinate] and uses both entries in F_j.
     std::array<ZnElement, 2> preimage;
 };
 
@@ -68,16 +66,16 @@ struct Witness {
  * It can also be used in a homogeneous 1-out-of-n range proof on the same ordered set.
  */
 struct Proof {
-    ECPoint p; ///< Commitment to the indication bit vector, preimages, and blinding factors.
-    ECPoint v; ///< Commitment to the bounded coordinate.
-    /// Commitment and blinding response for the representation of P - S.
+    ECPoint p; // Commitment to the indication bit vector, preimages, and blinding factors.
+    ECPoint v; // Commitment to the bounded coordinate.
+    // Commitment and blinding response for the representation of P - S.
     ECPoint a_x;
     ZnElement f;
-    /// Proves that the indication bit vector in S has weight one.
+    // Proves that the indication bit vector in S has weight one.
     nizk::fixed_weight_binary_vector::Proof binary;
-    /// Relates the first n coordinates in P to the opening of S.
+    // Relates the first n coordinates in P to the opening of S.
     nizk::multi_exponentiation::Proof representation;
-    /// Checks the two rows of F_j and the opening of V on the same P.
+    // Checks the two rows of F_j and the opening of V on the same P.
     nizk::homomorphism_evaluation::Proof homomorphism;
     range_proofs::aggregate_range::Proof range;
 
@@ -121,7 +119,7 @@ bool verify(const PublicParameters& pp,
             const Proof& proof,
             std::string_view context = {});
 
-/** @brief Use Bulletproofs++ for the single commitment V of Figure 8. */
+/** @brief Use Bulletproofs++ for the single commitment V */
 struct BPPlusPlusParameters {
     SelectorParameters selector;
     std::size_t range_coordinate = 0;
@@ -139,7 +137,7 @@ struct BPPlusPlusProof {
     nizk::fixed_weight_binary_vector::Proof binary;
     nizk::multi_exponentiation::Proof representation;
     nizk::homomorphism_evaluation::Proof homomorphism;
-    /// A single-value range proof on V, using the coordinate prescribed by the parameters.
+    // A single-value range proof on V, using the coordinate prescribed by the parameters.
     range_proofs::bulletproof_plus_plus::Proof range;
 
     bool operator==(const BPPlusPlusProof& other) const = default;

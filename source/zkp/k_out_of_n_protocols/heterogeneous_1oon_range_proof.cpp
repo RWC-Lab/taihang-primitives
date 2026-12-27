@@ -87,8 +87,8 @@ bool valid_statement(const auto& pp, const Statement& statement) {
            std::all_of(statement.outputs.begin(), statement.outputs.end(), valid_row);
 }
 
-// The bounded coordinate is part of the statement. Keep the order of the two rows of each map
-// and their images when deriving the common context.
+// The bounded coordinate is part of the statement. 
+// Keep the order of the two rows of each map and their images when deriving the common context.
 std::string binding_context(const auto& pp,
                             const Statement& statement,
                             const auto& proof,
@@ -136,8 +136,8 @@ evaluation::Statement relation(const auto& pp,
         const auto& b = rho[3 * j + 1];
         const auto& c = rho[3 * j + 2];
 
-        // Collect the coefficient of s_j first. The following two columns multiply
-        // the preimage coordinates and the last block multiplies r_j.
+        // Collect the coefficient of s_j first. 
+        // The following two columns multiply the preimage coordinates and the last block multiplies r_j.
         result.bases[j] = ec_point_msm({outputs[0], outputs[1], proof.v}, {-a, -b, -c});
         for (std::size_t coordinate = 0; coordinate < 2; ++coordinate) {
             auto& base = result.bases[n + 2 * j + coordinate];
@@ -305,8 +305,8 @@ bool verify_preimage(const auto& pp, const Statement& statement,
         return false;
     }
 
-    // Check the range of the value in V under the same public maps and coordinate as
-    // the consistency and evaluation proofs.
+    // Check the range of the value in V under the same public maps and coordinate 
+    // as the consistency and evaluation proofs.
     const auto binding = binding_context(pp, statement, proof, context);
     if constexpr (std::is_same_v<std::decay_t<decltype(pp)>, BPPlusPlusParameters>) {
         if (!bpp::verify(pp.range, {{proof.v}}, proof.range, binding + "/range")) {
@@ -320,8 +320,8 @@ bool verify_preimage(const auto& pp, const Statement& statement,
         return false;
     }
 
-    // The indication bit vector has weight one. The proof on P - S
-    // ties the index in S to the preimage in P.
+    // The indication bit vector has weight one. 
+    // The proof on P - S ties the index in S to the preimage in P.
     // The homomorphism proof binds V to the designated coordinate of that preimage.
     std::ostringstream input;
     input.imbue(std::locale::classic());
@@ -389,8 +389,8 @@ BPPlusPlusParameters setup_bp_plus_plus(int curve_id,
         make_selector(curve_id, statement_count), range_bits, range_coordinate);
 }
 
-// The solvency proof supplies the selector parameters here so that its two components use
-// the same G, H and u in S.
+// The solvency proof supplies the selector parameters here 
+// so that its two components use the same G, H and u in S.
 BPPlusPlusParameters setup_bp_plus_plus(const SelectorParameters& selector,
                                         std::size_t range_bits,
                                         std::size_t range_coordinate) {

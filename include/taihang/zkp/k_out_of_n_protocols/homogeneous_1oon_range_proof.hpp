@@ -9,8 +9,6 @@
  *
  * The Groth-Kohlweiss index polynomials determine
  * both the commitment to the selected value and the verification equation for S.
- * Figure 8 uses this relation to prove that
- * the sender's transfer amount is negative.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_KOON_HOMOGENEOUS_1OON_RANGE_PROOF_HPP
@@ -42,7 +40,7 @@ struct PublicParameters {
 
 /** @brief Public commitments and the commitment S to an index in the same list. */
 struct Statement {
-    std::vector<ECPoint> commitments; ///< C_j = g*r_j + h*v_j.
+    std::vector<ECPoint> commitments; // C_j = g*r_j + h*v_j.
     Selector selector;
 };
 
@@ -55,15 +53,15 @@ struct Witness {
 
 /** @brief Bit proof, correction terms, and range proof for the selected value. */
 struct Proof {
-    /// Commitment to the log_2(n) bits of the index in S.
+    // Commitment to the log_2(n) bits of the index in S.
     ECPoint b;
     nizk::linear_binary_vector::Proof linear_binary;
-    /// Correction terms for the public commitments and for S.
+    // Correction terms for the public commitments and for S.
     std::vector<ECPoint> c_c;
     std::vector<ECPoint> c_s;
     ZnElement z_s; ///< Blinding response for S.
     range_proofs::aggregate_range::Proof range;
-    /// For a positive interval, prove the range of v_l - 1 under the same blinding factor.
+    // For a positive interval, prove the range of v_l - 1 under the same blinding factor.
     std::optional<range_proofs::aggregate_range::Proof> shifted;
 
     bool operator==(const Proof& other) const = default;
@@ -120,11 +118,11 @@ struct BPPlusPlusParameters {
 struct BPPlusPlusProof {
     ECPoint b;
     nizk::linear_binary_vector::Proof linear_binary;
-    /// Entry d of each list corrects the coefficient of X^d, for d = 0,...,m-1.
+    // Entry d of each list corrects the coefficient of X^d, for d = 0,...,m-1.
     std::vector<ECPoint> c_c;
     std::vector<ECPoint> c_s;
     ZnElement z_s;
-    /// For a positive interval the two rows have the same blinding factor.
+    // For a positive interval the two rows have the same blinding factor.
     range_proofs::aggregate_bulletproof_plus_plus::Proof range;
 
     bool operator==(const BPPlusPlusProof& other) const = default;

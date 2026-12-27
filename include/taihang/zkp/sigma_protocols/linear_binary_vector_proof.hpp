@@ -8,8 +8,8 @@
  *
  * is either zero or one.
  * For f_i(X) = alpha_i + a_i*X,
- * the coefficient of X^2 in f_i(X)*(X - f_i(X))
- * is a_i*(1 - a_i). It vanishes for a bit.
+ * the coefficient of X^2 in f_i(X)*(X - f_i(X)) is a_i*(1 - a_i). 
+ * It vanishes for a bit.
  *
  * The prover commits to the two lower coefficients and sends f_i(x) for every i.
  * The Groth-Kohlweiss verifier also uses these responses
@@ -55,7 +55,8 @@ struct Witness {
 
 /** @brief First-round commitments and responses in Figure 2. */
 struct Proof {
-    /// A commits to alpha. C and D commit to the linear and constant coefficients.
+    /// A commits to alpha. 
+    /// C and D commit to the linear and constant coefficients.
     ECPoint a;
     ECPoint c;
     ECPoint d;
@@ -70,8 +71,8 @@ struct Proof {
 
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
-     * @note Initialize the point and scalar contexts and size f to
-     * PublicParameters::vector_length before deserialization.
+     * @note Initialize the point and scalar contexts and size f 
+     * to PublicParameters::vector_length before deserialization.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
 };
@@ -121,8 +122,7 @@ std::ostream& write_responses(std::ostream& os, const Proof& proof);
 /**
  * @brief Private randomness and first-round commitments.
  *
- * The parent protocol uses alpha to construct its polynomial commitments
- * before it derives x.
+ * The parent protocol uses alpha to construct its polynomial commitments before it derives x.
  * The prover must keep the random scalars private and use each state only once.
  * Two responses to distinct challenges with the same alpha reveal the committed vector.
  */

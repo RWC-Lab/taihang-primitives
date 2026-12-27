@@ -35,7 +35,7 @@ using logarithmic_binary_vector::initialize_proof;
 /** @brief Public commitment P = sum_i (g_i*a_i + h_i*b_i) + u*r and weight k. */
 struct Statement {
     ECPoint p;
-    std::size_t weight; ///< Number of ones in a, between zero and vector_length.
+    std::size_t weight; // Number of ones in a, between zero and vector_length.
 };
 
 /** @brief Create deterministic generators for a power-of-two vector length. */
@@ -45,8 +45,8 @@ PublicParameters setup(int curve_id, std::size_t vector_length);
  * @brief Set up the proof with the generator bases of a parent protocol.
  *
  * The two vector bases have the same power-of-two length.
- * The caller supplies independent,
- * nonidentity generators in @p group_ctx and a scalar ring module the group order.
+ * The caller supplies independent, nonidentity generators in @p group_ctx 
+ * and a scalar ring module the group order.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                        const std::shared_ptr<Zn>& ring_ctx,

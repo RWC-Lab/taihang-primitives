@@ -94,7 +94,8 @@ bool extend_statement(const auto& pp,
     result.bases.reserve(pp.core.statement_count);
     const auto zero = sp.group_ctx->get_infinity();
 
-    // The bases of each F_j are stored by row. Append the zero column inside each row so that
+    // The bases of each F_j are stored by row. 
+    // Append the zero column inside each row so that
     // the second and subsequent rows retain their original inputs.
     for (const auto& matrix : statement.bases) {
         auto& extended = result.bases.emplace_back();
@@ -250,8 +251,8 @@ bool verify_preimages(const auto& pp, const Statement& statement,
         return false;
     }
 
-    // Verify the aggregate range argument first, using the same extended maps and preimage
-    // commitments as the prover.
+    // Verify the aggregate range argument first,
+    // using the same extended maps and preimage commitments as the prover.
     const auto binding = range_context(pp, extended, proof.core.p, proof.core.s, context);
     if (!verify_delayed(pp.range, proof.range, binding)) {
         return false;

@@ -172,7 +172,6 @@ std::istream& read_point_vectors(std::istream& is,
 struct ProofContext {
     const ECGroup* group;
     const Zn* ring;
-
     bool point(const ECPoint& p) const;
     bool scalar(const ZnElement& x) const;
     bool points(const std::vector<ECPoint>& v) const;

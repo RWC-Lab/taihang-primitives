@@ -126,8 +126,9 @@ ZnElement dot(const PublicParameters& pp, const ScalarVector& weights, const Sca
 
 ECPoint commitment(const PublicParameters& pp, const ScalarVector& weights,
                    const ScalarVector& values, const ZnElement& randomness) {
-    // Both scalars come from the opening. Use the single-scalar interface
-    // for each base, including the fixed-base path when g is the generator.
+    // Both scalars come from the opening. 
+    // Use the single-scalar interface for each base,
+    // including the fixed-base path when g is the generator.
     auto v = pp.circuit.g * randomness;
     v.add_inplace(pp.circuit.h * dot(pp, weights, values));
     return v;
@@ -345,8 +346,8 @@ ProverState prepare(const PublicParameters& pp,
         blocks.push_back(v);
     }
 
-    // Checking both v_j and v_j - 1 in [0, 2^range_bits) excludes zero
-    // and keeps the same upper bound.
+    // Checking both v_j and v_j - 1 in [0, 2^range_bits) 
+    // excludes zero and keeps the same upper bound.
     if (positive) {
         const auto one = pp.circuit.ring_ctx->get_one();
         for (const auto& v : values) {
@@ -428,8 +429,8 @@ void respond_selected(const PublicParameters& pp,
         throw std::invalid_argument("invalid selection opening");
     }
 
-    // The selection response supplies the opening of V. Subtracting h*sum_j w_j
-    // for the second row leaves its blinding factor unchanged.
+    // The selection response supplies the opening of V. 
+    // Subtracting h*sum_j w_j for the second row leaves its blinding factor unchanged.
     const bpp::Witness opening{ScalarVector(positive ? 2 : 1, randomness),
                                std::move(state.values)};
     bpp::detail::respond_selected(pp.circuit, opening, weights, std::move(state.digits),

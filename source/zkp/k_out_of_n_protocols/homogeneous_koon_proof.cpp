@@ -256,8 +256,8 @@ void append_first(std::ostream& out,
         return;
     }
 
-    // The first round binds A, B, C, D and P in this order. The range
-    // transcript later needs A, C and D again before the bit responses.
+    // The first round binds A, B, C, D and P in this order. 
+    // The range transcript later needs A, C and D again before the bit responses.
     std::ostringstream encoded;
     encoded << linear.a;
     const auto a_size = encoded.view().size();
@@ -376,8 +376,9 @@ ZnElement respond(const PublicParameters& pp,
     proof.logarithmic_binary = logarithmic_binary::detail::prove(
         logarithmic_parameters(pp), {proof.p, std::nullopt}, state.incidence, context,
         binary_encoding);
-    // Figure 4 opens both coordinates. In Figure 5 the range proof uses
-    // z_g / x^m. Bulletproofs++ can invert x^m with its other denominators.
+    // Figure 4 opens both coordinates. 
+    // In Figure 5 the range proof uses z_g / x^m. 
+    // Bulletproofs++ can invert x^m with its other denominators.
     if (divisor) {
         *divisor = x_power.back();
     }
@@ -448,8 +449,8 @@ bool verify_and_append(const PublicParameters& pp,
         return false;
     }
 
-    // Reuse the partial products in Equation (7) to evaluate all n
-    // polynomials for a given i in O(n) field operations.
+    // Reuse the partial products in Equation (7) 
+    // to evaluate all n polynomials for a given i in O(n) field operations.
     const auto& x = x_power[1];
     const auto offset = scalars.size();
     scalars.reserve(offset + pp.statement_count + m + 2);

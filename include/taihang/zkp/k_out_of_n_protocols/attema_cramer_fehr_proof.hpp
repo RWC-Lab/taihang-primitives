@@ -10,7 +10,7 @@
  *
  * At most n-k of the evaluation points can be roots of q.
  * At every other point b_j/q(j) is the discrete logarithm of c_j.
- * The amortized proof of Section 4.1 checks all n equations on one vector commitment.
+ * The amortized proof checks all n equations on one vector commitment.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_KOON_ATTEMA_CRAMER_FEHR_PROOF_HPP
@@ -34,16 +34,16 @@ struct PublicParameters {
     std::size_t statement_count;
     std::size_t threshold;
 
-    /// Number of folding rounds for a vector of length 2*n.
+    // Number of folding rounds for a vector of length 2*n.
     std::size_t rounds;
 
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
 
-    /// Common base g of the public points c_j.
+    // Common base g of the public points c_j.
     ECPoint g;
 
-    /// Blinding base and commitment bases for the 2*n-k witness coordinates.
+    // Blinding base and commitment bases for the 2*n-k witness coordinates.
     ECPoint h;
     std::vector<ECPoint> vector_g;
 };
@@ -67,7 +67,7 @@ struct Witness {
 
 /** @brief Commitment P and amortized proof of the n homomorphism equations. */
 struct Proof {
-    /// Commitment to the nonconstant coefficients of q and the scalars b_j.
+    // Commitment to the nonconstant coefficients of q and the scalars b_j.
     ECPoint p;
     nizk::amortized_homomorphism::Proof amortized_homomorphism;
 

@@ -43,7 +43,8 @@ struct PublicParameters {
 struct Statement {
     ECPoint p;
     ECPoint q;
-    /// The i-th base multiplies a_i in Q. The same a_i multiplies vector_g[i] in P.
+    /// The i-th base multiplies a_i in Q. 
+    /// The same a_i multiplies vector_g[i] in P.
     std::vector<ECPoint> bases;
 };
 

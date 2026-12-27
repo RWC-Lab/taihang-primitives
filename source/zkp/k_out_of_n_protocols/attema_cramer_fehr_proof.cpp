@@ -59,8 +59,8 @@ ScalarVector selection_polynomial(const PublicParameters& pp,
         }
 
         // The roots j+1 are nonzero, so q(0) remains one.
-        // Multiply in descending order of degree to preserve the coefficients
-        // needed in the next iteration.
+        // Multiply in descending order of degree
+        // to preserve the coefficients needed in the next iteration.
         const ZnElement root(pp.ring_ctx, BigInt(uint64_t{j + 1}));
         const ZnElement factor = -root.inv();
         for (std::size_t i = current_degree + 1; i > 0; --i) {

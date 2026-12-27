@@ -45,7 +45,7 @@ struct Witness {
 
 /** @brief Commitment P to the preimages and proof of homomorphism evaluation. */
 struct Proof {
-    /// The opening is ordered by input coordinate, with all n positions together.
+    // The opening is ordered by input coordinate, with all n positions together.
     ECPoint p;
     nizk::homomorphism_evaluation::Proof evaluation;
 

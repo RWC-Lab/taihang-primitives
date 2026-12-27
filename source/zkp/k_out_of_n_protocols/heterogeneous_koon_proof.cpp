@@ -425,8 +425,8 @@ bool verify_extended(const PublicParameters& pp,
         rows.push_back(*bridge_bases);
     }
 
-    // Only the extra row has target V. The other rows already include the negative
-    // of the selected public image in the map itself.
+    // Only the extra row has target V. 
+    // The other rows already include the negative of the selected public image in the map itself.
     for (std::size_t q = 0; q < rows.size(); ++q) {
         const ECPoint target =
             q == pp.output_length ? *bridge_target : pp.commitment.group_ctx->get_infinity();

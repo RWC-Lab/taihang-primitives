@@ -42,8 +42,9 @@ Proof prove(const PublicParameters& pp,
         pp, {statement.p, statement.weight}, witness, context);
 }
 
-// Pass k to the verifier as well. It determines the constant term in the inner-product
-// equation even though the proof has the same size for every k.
+// Pass k to the verifier as well. 
+// It determines the constant term in the inner-product equation 
+// even though the proof has the same size for every k.
 bool verify(const PublicParameters& pp,
             const Statement& statement,
             const Proof& proof,

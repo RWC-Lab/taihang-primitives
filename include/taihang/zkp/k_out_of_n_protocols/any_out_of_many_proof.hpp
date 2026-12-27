@@ -5,7 +5,6 @@
  * Given n Pedersen commitments C_i = g*r_i + h*v_i,
  * the prover demonstrates knowledge of openings to zero at k distinct indices.
  * The remaining commitments are unrestricted.
- * Anonymous PGC uses this protocol for the proof of decoy integrity in Section 6.2.
  *
  * The indication bit vector b satisfies b_i*(b_i - 1) = 0 and sum_i b_i = k.
  * Powers of y combine the selected openings into one inner-product argument.
@@ -32,67 +31,67 @@ struct PublicParameters {
     ECPoint g;
     ECPoint h;
 
-    /// Number of commitments, always a power of two.
+    // Number of commitments, always a power of two.
     std::size_t statement_count;
 
-    /// Blinding base of the vector commitment and base of the inner-product argument.
+    // Blinding base of the vector commitment and base of the inner-product argument.
     ECPoint u;
 
-    /// Generator basis for the indication bit vector b.
+    // Generator basis for the indication bit vector b.
     std::vector<ECPoint> vector_g;
 
-    /// Generator basis for b - 1^n.
+    // Generator basis for b - 1^n.
     std::vector<ECPoint> vector_h;
 };
 
 /** @brief Public commitments and number k of openings to zero. */
 struct Statement {
-    /// Pedersen commitments C_i = g*r_i + h*v_i.
+    // Pedersen commitments C_i = g*r_i + h*v_i.
     std::vector<ECPoint> commitments;
 
-    /// Cardinality of the subset.
+    // Cardinality of the subset.
     std::size_t count;
 };
 
 /** @brief Indication bit vector of the subset and blinding factors of its commitments. */
 struct Witness {
-    /// The i-th bit is one if the subset contains i.
+    // The i-th bit is one if the subset contains i.
     std::vector<ZnElement> bits;
 
-    /// Blinding factors r_i for the selected indices in increasing order.
+    // Blinding factors r_i for the selected indices in increasing order.
     std::vector<ZnElement> randomness;
 };
 
 /** @brief Proof of the bit constraints, the weight constraint, and the openings to zero. */
 struct Proof {
-    /// Commitment A to b and b - 1^n.
+    // Commitment A to b and b - 1^n.
     ECPoint a;
 
-    /// Commitment S to the two masking vectors.
+    // Commitment S to the two masking vectors.
     ECPoint s;
 
-    /// Commitment T1 to the linear coefficient of t(X).
+    // Commitment T1 to the linear coefficient of t(X).
     ECPoint t1;
 
-    /// Commitment T2 to the quadratic coefficient of t(X).
+    // Commitment T2 to the quadratic coefficient of t(X).
     ECPoint t2;
 
-    /// Commitment E to the linear term of sum_i l_i(X)*C_i.
+    // Commitment E to the linear term of sum_i l_i(X)*C_i.
     ECPoint e;
 
-    /// Blinding response for T1 and T2.
+    // Blinding response for T1 and T2.
     ZnElement taux;
 
-    /// Blinding response for A and S.
+    // Blinding response for A and S.
     ZnElement mu;
 
-    /// Inner product t = <l(x), r(x)>.
+    // Inner product t = <l(x), r(x)>.
     ZnElement t;
 
-    /// Response for the weighted sum of the selected blinding factors.
+    // Response for the weighted sum of the selected blinding factors.
     ZnElement f_s;
 
-    /// Inner-product proof for the modified generator basis.
+    // Inner-product proof for the modified generator basis.
     range_proofs::inner_product::Proof inner_product;
 
     bool operator==(const Proof& other) const;

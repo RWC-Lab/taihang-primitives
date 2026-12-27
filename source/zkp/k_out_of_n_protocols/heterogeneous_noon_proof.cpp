@@ -48,7 +48,8 @@ bool valid_statement(const PublicParameters& pp, const Statement& statement) {
     return true;
 }
 
-// All n preimages are required. The indication vector is therefore public and equal to 1^n,
+// All n preimages are required. 
+// The indication vector is therefore public and equal to 1^n,
 // so the relation needs neither a selector commitment nor a weight proof.
 evaluation::Statement relation(const PublicParameters& pp,
                                const Statement& statement,
@@ -92,8 +93,8 @@ evaluation::Statement relation(const PublicParameters& pp,
         }
 
         // The same input coordinate occurs in every output row of F_j.
-        // Sum the weighted bases in that column to obtain its coefficient
-        // in the aggregate homomorphism.
+        // Sum the weighted bases in that column 
+        // to obtain its coefficient in the aggregate homomorphism.
         for (std::size_t a = 0; a < pp.opening_length; ++a) {
             for (std::size_t q = 0; q < pp.output_length; ++q) {
                 column[q] = &statement.bases[j][q * pp.opening_length + a];

@@ -53,7 +53,7 @@ using Witness = homogeneous::Witness;
 struct Proof {
     homogeneous::SelectionProof subset;
     range_proofs::aggregate_range::Proof range;
-    /// The aggregate commitment for the shifted values differs by -h*sum_i w_i.
+    // The aggregate commitment for the shifted values differs by -h*sum_i w_i.
     std::optional<range_proofs::aggregate_range::Proof> shifted;
 
     bool operator==(const Proof& other) const;
@@ -188,11 +188,11 @@ using ScalarVector = std::vector<ZnElement>;
  * Both use the first proof's powers of z to aggregate the selected values.
  */
 struct Challenges {
-    /// Geometric weights for the bit constraints.
+    // Geometric weights for the bit constraints.
     ZnElement y;
-    /// Shift in the vector polynomials. The aggregate commitment has coefficient z^2.
+    // Shift in the vector polynomials. The aggregate commitment has coefficient z^2.
     ZnElement z;
-    /// Evaluation point x_2 of the range polynomial. The index polynomials use x_1.
+    // Evaluation point x_2 of the range polynomial. The index polynomials use x_1.
     ZnElement x;
 };
 
@@ -200,9 +200,9 @@ struct Challenges {
 struct Rounds {
     Challenges value;
     std::optional<Challenges> shifted;
-    /// Powers 1, z, ..., z^(k-1) in witness order.
+    // Powers 1, z, ..., z^(k-1) in witness order.
     ScalarVector weights;
-    /// Challenge x_1 for the index polynomials.
+    // Challenge x_1 for the index polynomials.
     ZnElement selector_x;
 };
 

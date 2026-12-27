@@ -35,9 +35,9 @@ struct PublicParameters {
     std::size_t statement_count = 0;
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
-    /// Blinding base for the public commitments and the commitment to the index bits.
+    // Blinding base for the public commitments and the commitment to the index bits.
     ECPoint g;
-    /// Generator vector for the m bits of the secret index.
+    // Generator vector for the m bits of the secret index.
     std::vector<ECPoint> index_g;
 };
 
@@ -54,12 +54,12 @@ struct Witness {
 
 /** @brief Commitment to the index, proof of the bit constraints, and opening to zero. */
 struct Proof {
-    /// Commitment B to the binary representation of l.
+    // Commitment B to the binary representation of l.
     ECPoint index_commitment;
     nizk::linear_binary_vector::Proof linear_binary;
-    /// Correction terms for degrees 0 through m-1.
+    // Correction terms for degrees 0 through m-1.
     std::vector<ECPoint> correction_commitments;
-    /// Blinding response z in the final commitment equation.
+    // Blinding response z in the final commitment equation.
     ZnElement z;
 
     bool operator==(const Proof& other) const;

@@ -272,8 +272,8 @@ bool verify_index(const auto& pp, const Statement& statement, const auto& proof,
         return false;
     }
 
-    // Dividing sum_j p_j(x)*C_j - sum_d x^d*C_c[d] by x^m gives a
-    // commitment to the selected value with blinding factor z_g/x^m.
+    // Dividing sum_j p_j(x)*C_j - sum_d x^d*C_c[d] by x^m
+    // gives a commitment to the selected value with blinding factor z_g/x^m.
     // Bulletproofs++ includes x^m in its batch inversion.
     if (divisor) {
         *divisor = x_power.back();

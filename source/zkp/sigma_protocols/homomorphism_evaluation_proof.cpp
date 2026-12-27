@@ -25,7 +25,8 @@ bool valid_dimensions(const PublicParameters& pp, const Statement& statement) {
     return pp.vector_length > 0 && (pp.vector_length & (pp.vector_length - 1)) == 0 &&
            pp.rounds < sizeof(std::size_t) * 8 &&
            (std::size_t{1} << pp.rounds) == pp.vector_length &&
-           pp.vector_g.size() == pp.vector_length && statement.bases.size() == pp.vector_length;
+           pp.vector_g.size() == pp.vector_length && 
+           statement.bases.size() == pp.vector_length;
 }
 
 // The evaluation bases describe the public map F.

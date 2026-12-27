@@ -212,8 +212,8 @@ ECPoint inner_statement(const PublicParameters& pp,
                         const ZnElement& e) {
     const std::size_t length = pp.vector_length;
 
-    // With H'_i = H_i*y^(-i), the public point for the inner-product argument
-    // is
+    // With H'_i = H_i*y^(-i), 
+    // the public point for the inner-product argument is
     //
     //   A + x*S - h*mu - z*sum_i G_i
     //       + sum_i H_i*(z + d_i*y^(-i)) + u*e*t.
@@ -396,8 +396,9 @@ bool verify_impl(const PublicParameters& pp,
         ip, {p}, proof.inner_product, inverse_y, e, transcript.view());
 }
 
-// Reconstruct the folding challenges in transcript order. The same coefficients
-// apply to a standalone inner product and to the embedded range equation.
+// Reconstruct the folding challenges in transcript order. 
+// The same coefficients apply to a standalone inner product 
+// and to the embedded range equation.
 struct FoldingWeights {
     ScalarVector square;
     ScalarVector inverse;
@@ -420,8 +421,9 @@ FoldingWeights folding_weights(std::ostringstream& transcript,
         square[i] = x[i] * x[i];
     }
 
-    // The transcript interleaves L_i and R_i. The proof encoding contains
-    // all L_i followed by all R_i, with one count for the two vectors.
+    // The transcript interleaves L_i and R_i. 
+    // The proof encoding contains all L_i followed by all R_i, 
+    // with one count for the two vectors.
     if (encoding) {
         nizk::multi_exponentiation::detail::write_count(*encoding, rounds);
         if (rounds != 0) {
@@ -435,8 +437,9 @@ FoldingWeights folding_weights(std::ostringstream& transcript,
         }
         *encoding << proof.a << proof.b;
     }
-    // Invert the range challenge y and the selection factor x_1^m with
-    // the folding challenges. Only the latter enter the vector s.
+    // Invert the range challenge y and the selection factor x_1^m 
+    // with the folding challenges. 
+    // Only the latter enter the vector s.
     std::copy(denominators.begin(), denominators.end(), x.begin() + rounds);
     auto inverse = batch_invert(x, &ring);
     for (std::size_t i = 0; i < denominators.size(); ++i) {
@@ -535,7 +538,8 @@ bool DelayedProof::operator==(const DelayedProof& other) const {
     return Proof::operator==(other) && aggregate == other.aggregate;
 }
 
-// Only the delayed proof carries V. In the public case it is supplied in the statement.
+// Only the delayed proof carries V. 
+// In the public case it is supplied in the statement.
 std::ostream& operator<<(std::ostream& os, const DelayedProof& proof) {
     os << proof.a << proof.s << proof.aggregate << proof.t1 << proof.t2
        << proof.taux << proof.mu << proof.t;
@@ -764,8 +768,8 @@ bool verify_embedded(const PublicParameters& pp,
     return verify_selected(pp, aggregate_points, aggregate_scalars, weights, y, z, x, proof, context);
 }
 
-// An explicit aggregate, or one shared by two range equations, already
-// has the normalized coefficients of V.
+// An explicit aggregate, or one shared by two range equations,
+// already has the normalized coefficients of V.
 bool verify_selected(const PublicParameters& pp,
                      const std::vector<const ECPoint*>& aggregate_points,
                      const ScalarVector& aggregate_scalars,
@@ -958,8 +962,9 @@ bool verify_scaled_inner_product(const inner_product::PublicParameters& pp,
     const auto [square, inverse, s] =
         folding_weights(transcript, proof, *pp.ring_ctx, n, encoding);
 
-    // Check the folded opening in the original basis. The coefficient of H_i
-    // is b*s_i^(-1)*h_factors[i], where s_i^(-1) = s_{n-1-i}.
+    // Check the folded opening in the original basis. 
+    // The coefficient of H_i is b*s_i^(-1)*h_factors[i],
+    // where s_i^(-1) = s_{n-1-i}.
     std::vector<const ECPoint*> points;
     ScalarVector scalars;
     const auto count = 2 * n + 2 * pp.rounds + 1;

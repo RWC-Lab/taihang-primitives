@@ -2,18 +2,19 @@
  * @file      bullet_proof_plus_plus.hpp
  * @brief     Aggregated Bulletproofs++ range argument.
  *
- * For Pedersen commitments V_i = g*r_i + h*v_i, the prover demonstrates
- * that each v_i lies in [0, 2^range_bits). The reciprocal argument checks
- * membership of the base-16 digits in {0, ..., 15}. All values share one
- * vector of multiplicities and one weighted norm linear argument.
+ * For Pedersen commitments V_i = g*r_i + h*v_i, 
+ * the prover demonstrates that each v_i lies in [0, 2^range_bits). 
+ * The reciprocal argument checks membership of the base-16 digits in {0, ..., 15}. 
+ * All values share one vector of multiplicities and one weighted norm linear argument.
  *
- * C_L and C_O commit to the digits and their multiplicities. The challenge
- * alpha fixes the reciprocals committed in C_R. After the prover sends C_S,
+ * C_L and C_O commit to the digits and their multiplicities. 
+ * The challenge alpha fixes the reciprocals committed in C_R. 
+ * After the prover sends C_S,
  * the challenge tau reduces the range argument to an opening of C(tau).
  *
- * The construction follows Section 6.4 of Bulletproofs++ and the batched
- * protocol in Section 5 of Notes on BulletProofs++ Range Proofs. In the
- * notation of the latter, h is G and g is H_0.
+ * The construction follows Section 6.4 of Bulletproofs++ 
+ * and the batched protocol in Section 5 of Notes on BulletProofs++ Range Proofs. 
+ * In the notation of the latter, h is G and g is H_0.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_BULLET_PROOF_PLUS_PLUS_HPP
@@ -34,23 +35,23 @@ namespace taihang::zkp::range_proofs::bulletproof_plus_plus {
 
 /** @brief Pedersen bases and generator capacity for aggregated range proofs. */
 struct PublicParameters {
-    /// OpenSSL curve identifier for P-256.
+    // OpenSSL curve identifier for P-256.
     int curve_id = 0;
 
-    /// Each value lies in [0, 2^range_bits).
+    // Each value lies in [0, 2^range_bits).
     std::size_t range_bits = 0;
 
-    /// Maximum number of values supported by the generator basis.
+    // Maximum number of values supported by the generator basis.
     std::size_t max_aggregation = 0;
 
-    /// Shared elliptic-curve context and scalar field modulo the group order.
+    // Shared elliptic-curve context and scalar field modulo the group order.
     std::shared_ptr<ECGroup> group_ctx;
     std::shared_ptr<Zn> ring_ctx;
 
-    ECPoint g; ///< Blinding base of V_i.
-    ECPoint h; ///< Value base of V_i.
+    ECPoint g; // Blinding base of V_i.
+    ECPoint h; // Value base of V_i.
 
-    /// Basis for the weighted norm linear argument, with u = h and H_0 = g.
+    // Basis for the weighted norm linear argument, with u = h and H_0 = g.
     norm_linear::PublicParameters norm;
 };
 
@@ -67,10 +68,10 @@ struct Witness {
 
 /** @brief Circuit commitments and the argument for the opening of C(tau). */
 struct Proof {
-    ECPoint c_l; ///< Base-16 digits.
-    ECPoint c_o; ///< Multiplicities of the nonzero digits.
-    ECPoint c_r; ///< Reciprocals of alpha plus each digit.
-    ECPoint c_s; ///< Masks and blinding factors for the error terms.
+    ECPoint c_l; // Base-16 digits.
+    ECPoint c_o; // Multiplicities of the nonzero digits.
+    ECPoint c_r; // Reciprocals of alpha plus each digit.
+    ECPoint c_s; // Masks and blinding factors for the error terms.
     norm_linear::Proof norm;
 
     bool operator==(const Proof& other) const = default;
@@ -93,10 +94,10 @@ PublicParameters setup(int curve_id,
 /**
  * @brief Use the caller's P-256 group, scalar ring and Pedersen bases.
  *
- * The caller supplies independently generated bases with no known
- * discrete logarithm relations to the other generators. Keep the public
- * parameters fixed after setup. The parameters must outlive the points
- * and scalars that use their contexts.
+ * The caller supplies independently generated bases 
+ * with no known discrete logarithm relations to the other generators. 
+ * Keep the public parameters fixed after setup. 
+ * The parameters must outlive the points and scalars that use their contexts.
  */
 PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                        const std::shared_ptr<Zn>& ring_ctx,
@@ -118,8 +119,8 @@ Proof initialize_proof(const PublicParameters& pp,
 /**
  * @brief Prove the range of every committed value.
  *
- * The prover commits to the digits and their multiplicities before deriving
- * alpha. After committing to the reciprocals and masking the circuit witness,
+ * The prover commits to the digits and their multiplicities before deriving alpha. 
+ * After committing to the reciprocals and masking the circuit witness,
  * the prover opens the combined commitment at the challenge tau.
  *
  * @throws std::invalid_argument If a value is outside [0, 2^range_bits)
@@ -149,8 +150,8 @@ using Blinding = std::array<ZnElement, kLinearLength>;
 /**
  * @brief Encodings shared by the selection challenge and the reciprocal challenge.
  *
- * Only the parent selection proof supplies these bytes. Its first round has
- * checked the parameters and the points C_L and C_O in the current proof.
+ * Only the parent selection proof supplies these bytes. 
+ * Its first round has checked the parameters and the points C_L and C_O in the current proof.
  * The encodings are local to one invocation of prove() or verify().
  */
 class FirstRound {
@@ -177,16 +178,16 @@ private:
 /** @brief Norm and blinding coordinates of a circuit commitment. */
 struct Opening {
     std::vector<ZnElement> n;
-    /// r[0] multiplies h. For j = 1,...,7, r[j] multiplies H_{j-1}.
+    // r[0] multiplies h. For j = 1,...,7, r[j] multiplies H_{j-1}.
     Blinding r;
 };
 
 /** @brief Openings of C_L and C_O, used once by the prover. */
 struct ProverState {
-    /// The first two commitments open to the digits and to m_1,...,m_15.
+    // The first two commitments open to the digits and to m_1,...,m_15.
     Opening left;
     Opening output;
-    /// Unpadded base-16 digits in value order, least significant digit first.
+    // Unpadded base-16 digits in value order, least significant digit first.
     std::vector<unsigned> digits;
 
     ProverState(Opening&& left, Opening&& output, std::vector<unsigned>&& digits);
@@ -205,8 +206,9 @@ ProverState prepare(const PublicParameters& pp,
  *
  * For nonempty weights, block i represents sum_j weights[j]*v[i,j].
  * An empty vector denotes the ordinary single-value blocks of Eq. (21).
- * The parent binds the full statement, the weights and the protocol
- * parameters before the reciprocal challenge. Consume the state only once.
+ * The parent binds the full statement, the weights and the protocol parameters 
+ * before the reciprocal challenge. 
+ * Consume the state only once.
  */
 void respond(const PublicParameters& pp,
              const Statement& statement,
@@ -242,9 +244,9 @@ void respond_selected(const PublicParameters& pp,
 /**
  * @brief A selection equation G = x^m V, with the terms of G fixed before alpha.
  *
- * The verifier inverts x^m with the circuit denominators. The parent appends
- * the terms of scale*G and checks the remaining selection equation. Only the
- * coefficient of G depends on the range challenges.
+ * The verifier inverts x^m with the circuit denominators. 
+ * The parent appends the terms of scale*G and checks the remaining selection equation. 
+ * Only the coefficient of G depends on the range challenges.
  */
 struct Selection {
     ZnElement divisor;

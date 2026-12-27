@@ -10,7 +10,8 @@
  *
  * where q(0) = 1 and deg(q) <= n - k.
  * The verifier's challenge rho combines the equations into one homomorphism.
- * A compressed sigma protocol proves that its preimage is the vector committed in P.
+ * A compressed sigma protocol proves that 
+ * its preimage is the vector committed in P.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_SIGMA_AMORTIZED_HOMOMORPHISM_PROOF_HPP

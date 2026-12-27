@@ -5,13 +5,14 @@
  * Given n group homomorphisms F_j and public images Y_j,
  * the prover demonstrates knowledge of preimages at k distinct indices.
  * Let s be the indication bit vector of this subset.
- * In Figure 6 the prover commits to
+ * The prover commits to
  *
  *   y = (s, s_1*x_1, ..., s_n*x_n)
  *
  * in P and to (s, s - 1^n) in S.
  * The bit proof establishes that s contains exactly k ones.
- * The proof of representation of P-S identifies the first n coordinates of y with s.
+ * The proof of representation of P-S 
+ * identifies the first n coordinates of y with s.
  * The remaining proof checks F_j(y_j) = s_j*Y_j for all j, where y_j = s_j*x_j.
  *****************************************************************************/
 
@@ -34,7 +35,7 @@ namespace taihang::zkp::koon::heterogeneous {
 struct PublicParameters {
     std::size_t statement_count;
     std::size_t threshold;
-    /// Number of inputs and outputs of each homomorphism.
+    // Number of inputs and outputs of each homomorphism.
     std::size_t opening_length;
     std::size_t output_length;
     nizk::fixed_weight_binary_vector::PublicParameters selection;
@@ -64,17 +65,17 @@ struct Witness {
 
 /** @brief Commitments P and S and the three arguments of Figure 6. */
 struct Proof {
-    /// Commitment to the indication bit vector and the n preimage vectors.
+    // Commitment to the indication bit vector and the n preimage vectors.
     ECPoint p;
-    /// Commitment to s and s - 1^n under the bit proof generators.
+    // Commitment to s and s - 1^n under the bit proof generators.
     ECPoint s;
     nizk::fixed_weight_binary_vector::Proof selection;
-    /// First-round commitment and blinding response for the proof on P - S.
+    // First-round commitment and blinding response for the proof on P - S.
     ECPoint a_x;
     ZnElement f;
     nizk::multi_exponentiation::Proof consistency;
-    /// One proof per output coordinate,
-    /// followed by the range proof's additional homomorphism when present.
+    // One proof per output coordinate,
+    // followed by the range proof's additional homomorphism when present.
     std::vector<nizk::homomorphism_evaluation::Proof> evaluations;
     bool operator==(const Proof& other) const;
     bool operator!=(const Proof& other) const { return !(*this == other); }
@@ -130,9 +131,9 @@ namespace detail {
  * The state contains the secret indices and preimages and must remain private.
  */
 struct ProverState {
-    /// Opening vector of P, with s first and the preimage blocks in statement order.
+    // Opening vector of P, with s first and the preimage blocks in statement order.
     std::vector<ZnElement> y;
-    /// Coefficients of G and H in S, namely s and s - 1^n.
+    // Coefficients of G and H in S, namely s and s - 1^n.
     std::vector<ZnElement> selection;
     std::vector<ZnElement> complement;
     ZnElement r_p;

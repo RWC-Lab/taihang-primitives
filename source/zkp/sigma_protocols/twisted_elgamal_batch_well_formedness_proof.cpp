@@ -27,7 +27,7 @@ bool relation(const PublicParameters& pp,
     result.bases.reserve(n);
     result.outputs.reserve(n);
 
-    // In additive notation the homomorphism F_j of Section 6.2 is
+    // In additive notation the homomorphism F_j is
     //
     //   [ pk_j   0 ] [ r_j ]   [ C1_j ]
     //   [ g      h ] [ v_j ] = [ C2_j ].

@@ -74,19 +74,19 @@ struct Witness {
  * @brief Commitments and responses common to Figures 4 and 5.
  *
  * The linear-size bit proof applies to the k*m bits committed in B.
- * The logarithmic-size bit proof applies to the n entries
- * of the indication bit vector committed in P.
+ * The logarithmic-size bit proof applies to 
+ * the n entries of the indication bit vector committed in P.
  * The two lists of correction terms relate these commitments to the same index polynomials.
  */
 struct SelectionProof {
     ECPoint b;
     ECPoint p;
     nizk::linear_binary_vector::Proof linear_binary;
-    /// Correction terms for the weighted sum in Equation (8).
+    // Correction terms for the weighted sum in Equation (8).
     std::vector<ECPoint> c_c;
-    /// Correction terms for the indication bit vector in Equation (9).
+    // Correction terms for the indication bit vector in Equation (9).
     std::vector<ECPoint> c_p;
-    /// Blinding response for P.
+    // Blinding response for P.
     ZnElement z_p;
     nizk::logarithmic_binary_vector::Proof logarithmic_binary;
 
@@ -95,7 +95,7 @@ struct SelectionProof {
 
 /** @brief Homogeneous k-out-of-n proof with the opening of the aggregate commitment. */
 struct Proof : SelectionProof {
-    /// Responses for the bases g and h in Equation (8).
+    // Responses for the bases g and h in Equation (8).
     ZnElement z_g;
     ZnElement z_h;
 
@@ -105,7 +105,8 @@ struct Proof : SelectionProof {
     friend std::ostream& operator<<(std::ostream& os, const Proof& proof);
     /**
      * @note Use initialize_proof() before reading.
-     * Each list of correction terms has m entries, the linear proof has k*m bit responses,
+     * Each list of correction terms has m entries, 
+     * the linear proof has k*m bit responses,
      * and the inner-product argument has m folding rounds.
      */
     friend std::istream& operator>>(std::istream& is, Proof& proof);
@@ -160,14 +161,14 @@ using ScalarVector = std::vector<ZnElement>;
 
 /** @brief Private openings and random masks for one execution of the protocol. */
 struct ProverState {
-    /// Opening of B and the masks used in the k sets of index polynomials.
+    // Opening of B and the masks used in the k sets of index polynomials.
     nizk::linear_binary_vector::Witness indices;
     nizk::linear_binary_vector::detail::ProverState linear;
-    /// Opening of P with one entry for each of the n public commitments.
+    // Opening of P with one entry for each of the n public commitments.
     nizk::logarithmic_binary_vector::Witness incidence;
-    ScalarVector rho;   ///< Blinding factors alpha_d of C_c in Figure 4.
-    ScalarVector alpha; ///< Blinding factors rho_d of C_p in Figure 4.
-    ScalarVector beta;  ///< Coefficients beta_d of h in C_c, used only in Figure 4.
+    ScalarVector rho;   // Blinding factors alpha_d of C_c in Figure 4.
+    ScalarVector alpha; // Blinding factors rho_d of C_p in Figure 4.
+    ScalarVector beta;  // Coefficients beta_d of h in C_c, used only in Figure 4.
 };
 
 /** @brief Figure 4 opens the aggregate. Figure 5 uses it in the range proof. */
@@ -175,7 +176,7 @@ enum class Aggregation { Opening, Range };
 
 /** @brief Points and scalars of the MSM for the aggregate commitment. */
 struct Aggregate {
-    /// The MSM borrows its bases from the statement and the selection proof.
+    // The MSM borrows its bases from the statement and the selection proof.
     std::vector<const ECPoint*> points;
     ScalarVector scalars;
 };

@@ -7,10 +7,6 @@
  *
  *   C1_j = pk_j * r_j,
  *   C2_j = g * r_j + h * v_j.
- *
- * This is the heterogeneous n-out-of-n statement
- * for L_well-formed in Section 6.2.
- * Conservation of value is proved separately.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_SIGMA_TWISTED_ELGAMAL_BATCH_WELL_FORMEDNESS_PROOF_HPP
@@ -34,19 +30,19 @@ struct PublicParameters {
 
 /** @brief Public keys and their corresponding ciphertexts. */
 struct Statement {
-    /// Public key pk_j for each ciphertext.
+    // Public key pk_j for each ciphertext.
     std::vector<ECPoint> public_keys;
 
-    /// Ciphertext (C1_j, C2_j) under pk_j.
+    // Ciphertext (C1_j, C2_j) under pk_j.
     std::vector<pke::twisted_elgamal::Ciphertext> transfers;
 };
 
 /** @brief Plaintexts and encryption randomness for all n ciphertexts. */
 struct Witness {
-    /// Plaintexts v_1, ..., v_n.
+    // Plaintexts v_1, ..., v_n.
     std::vector<ZnElement> values;
 
-    /// Randomizers r_1, ..., r_n in the same order.
+    // Randomizers r_1, ..., r_n in the same order.
     std::vector<ZnElement> randomness;
 };
 

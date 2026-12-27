@@ -64,8 +64,8 @@ PublicParameters parameters(homogeneous::PublicParameters subset,
     return {std::move(subset), std::move(range_pp), interval};
 }
 
-// Keep the encoded linear commitments only for this invocation. Both range
-// protocols bind the complete linear proof after the selection challenges.
+// Keep the encoded linear commitments only for this invocation. 
+// Both range protocols bind the complete linear proof after the selection challenges.
 struct SelectionTranscript {
     std::ostringstream stream;
     std::string linear_commitments;
@@ -97,13 +97,14 @@ void final_round(const PublicParameters& pp,
                  detail::Rounds& rounds,
                  std::ostringstream& transcript) {
     // In Figure 5 both lists of correction terms
-    // and the polynomial commitments T1 and T2 precede the challenges x_1 and x_2.
+    // and the polynomial commitments T1 and T2 
+    // precede the challenges x_1 and x_2.
     selection::append_corrections(transcript, proof.subset);
     detail::final_round(pp.range, proof.range, proof.shifted, rounds, transcript);
 }
 
-// The selection transcript fixes G. Both range arguments supply the
-// coefficient of G in their final verification equation.
+// The selection transcript fixes G. 
+// Both range arguments supply the coefficient of G in their final verification equation.
 auto selection_terms(const homogeneous::PublicParameters& pp,
                      const Statement& statement,
                      const homogeneous::SelectionProof& proof,
@@ -138,8 +139,7 @@ PublicParameters setup(const std::shared_ptr<ECGroup>& group_ctx,
                       range_bits, interval);
 }
 
-// The interval determines whether a second proof follows the argument
-// for the unshifted values.
+// The interval determines whether a second proof follows the argument for the unshifted values.
 Proof initialize_proof(const PublicParameters& pp) {
     if (!valid_parameters(pp)) {
         throw std::invalid_argument("invalid homogeneous range parameters");
@@ -216,8 +216,8 @@ bool verify(const PublicParameters& pp,
     auto rounds = first_round(pp, statement, proof, context, transcript);
     final_round(pp, proof, rounds, transcript.stream);
     if (!proof.shifted) {
-        // A single range equation needs the terms of V only once. Include
-        // its batching factor in the k weights before evaluating Equation (8).
+        // A single range equation needs the terms of V only once. 
+        // Include its batching factor in the k weights before evaluating Equation (8).
         if (!selection::verify_bits(pp.subset, proof.subset, rounds.selector_x,
                                     transcript.stream.view(), nullptr)) {
             return false;
@@ -231,8 +231,8 @@ bool verify(const PublicParameters& pp,
             proof.range, transcript.stream.str() + "/value", &x_power.back());
     }
 
-    // The positive interval has two independent range equations. Check
-    // Equation (9) once and reuse the normalized coefficients in both.
+    // The positive interval has two independent range equations.
+    // Check Equation (9) once and reuse the normalized coefficients in both.
     selection::Aggregate aggregate;
     if (!selection::verify_and_aggregate(
             pp.subset, statement, proof.subset, rounds.weights, rounds.selector_x,
@@ -258,8 +258,8 @@ BPPlusPlusParameters bpp_parameters(homogeneous::PublicParameters subset,
     return {std::move(subset), std::move(params), interval};
 }
 
-// Use the index commitments and the first two Bulletproofs++ commitments to obtain
-// one weight per selected index.
+// Use the index commitments and the first two Bulletproofs++ commitments 
+// to obtain one weight per selected index.
 std::vector<ZnElement> selection_weights(const BPPlusPlusParameters& pp,
                                          const Statement& statement,
                                          const BPPlusPlusProof& proof,
@@ -334,8 +334,8 @@ BPPlusPlusProof prove(const BPPlusPlusParameters& pp,
     auto indices = selection::commit(sp, statement, witness, proof.subset);
     auto digits = bpp::detail::prepare(pp.range, witness.values, positive, proof.range);
 
-    // C_L contains both blocks for a positive interval. The weights now
-    // depend on all digits and on the indices committed in B and P.
+    // C_L contains both blocks for a positive interval. 
+    // The weights now depend on all digits and on the indices committed in B and P.
     SelectionTranscript transcript;
     bpp::detail::FirstRound first;
     const auto weights = selection_weights(pp, statement, proof, context, transcript, first);
@@ -379,8 +379,8 @@ bool verify(const BPPlusPlusParameters& pp,
         return false;
     }
 
-    // All terms of G are fixed before alpha. For V = G/x^m, apply the
-    // coefficient of V divided by x^m to the k weights in Equation (8).
+    // All terms of G are fixed before alpha. 
+    // For V = G/x^m, apply the coefficient of V divided by x^m to the k weights in Equation (8).
     // Equation (9) is checked separately with its original coefficients.
     transcript.append_responses(proof.subset);
     transcript.stream << binary.view();
@@ -489,8 +489,9 @@ void respond(const range::PublicParameters& pp,
              range::Proof& proof,
              std::optional<range::Proof>& shifted,
              std::string_view context) {
-    // Both proofs use gamma. Separate their inner-product transcripts even though they have
-    // the same selection responses as a prefix.
+    // Both proofs use gamma. 
+    // Separate their inner-product transcripts 
+    // even though they have the same selection responses as a prefix.
     const auto& c = rounds.value;
     range::detail::respond(pp, std::move(polynomials.value), blinding, c.y, c.z, c.x,
                            proof, std::string(context) + "/value");

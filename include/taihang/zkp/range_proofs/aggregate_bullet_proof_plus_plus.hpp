@@ -2,14 +2,15 @@
  * @file      aggregate_bullet_proof_plus_plus.hpp
  * @brief     Bulletproofs++ range argument for an aggregate commitment.
  *
- * Given nonzero weights w_j and V = g*r + h*sum_j w_j*v_j, the prover
- * knows an opening of V with all v_j in [0, 2^range_bits). In the value
- * row of Bulletproofs++, digit t of v_j has coefficient w_j * 16^t.
+ * Given nonzero weights w_j and V = g*r + h*sum_j w_j*v_j, 
+ * the prover knows an opening of V with all v_j in [0, 2^range_bits). 
+ * In the value row of Bulletproofs++, digit t of v_j has coefficient w_j * 16^t.
  *
- * The opening of a public weighted sum need not be unique. In a proof of
- * partial knowledge the prover first commits to the digits and indices or
- * preimages. A common challenge then determines the weights in both
- * arguments. The parent protocol checks the equation for V.
+ * The opening of a public weighted sum need not be unique. 
+ * In a proof of partial knowledge 
+ * the prover first commits to the digits and indices or preimages. 
+ * A common challenge then determines the weights in both arguments. 
+ * The parent protocol checks the equation for V.
  *****************************************************************************/
 
 #ifndef TAIHANG_PROTOCOLS_ZKP_RANGE_PROOFS_AGGREGATE_BULLET_PROOF_PLUS_PLUS_HPP
@@ -27,10 +28,10 @@ namespace taihang::zkp::range_proofs::aggregate_bulletproof_plus_plus {
 
 /** @brief Public parameters for a range proof on one aggregate commitment. */
 struct PublicParameters {
-    /// Number of terms in the weighted sum, before any shift.
+    // Number of terms in the weighted sum, before any shift.
     std::size_t value_count = 0;
 
-    /// One digit block for each v_j and, in a positive interval, one for each v_j - 1.
+    // One digit block for each v_j and, in a positive interval, one for each v_j - 1.
     bulletproof_plus_plus::PublicParameters circuit;
 };
 
@@ -43,7 +44,7 @@ struct Statement {
 /** @brief Values v_j and the blinding factor r opening V. */
 struct Witness {
     std::vector<ZnElement> values;
-    /// One scalar for V, equal to sum_j w_j*r_j for an aggregate of individual openings.
+    // One scalar for V, equal to sum_j w_j*r_j for an aggregate of individual openings.
     ZnElement randomness;
 };
 
@@ -100,7 +101,8 @@ bool verify(const PublicParameters& pp,
 /**
  * @brief Derive w_j = z^(j+2) after C_L and C_O and include V in the proof.
  *
- * The parent binds the preimage commitment in context. The prover sets
+ * The parent binds the preimage commitment in context. 
+ * The prover sets
  *
  *   V = sum_j z^(j+2) * (g*r_j + h*v_j).
  *
@@ -129,7 +131,7 @@ using bulletproof_plus_plus::detail::Selection;
 
 /** @brief Private openings fixed before deriving the selection weights. */
 struct ProverState {
-    /// All v_j in column order, followed by all v_j - 1 for a positive interval.
+    // All v_j in column order, followed by all v_j - 1 for a positive interval.
     ScalarVector values;
     bulletproof_plus_plus::detail::ProverState digits;
 };
@@ -194,8 +196,8 @@ void respond_selected(const PublicParameters& pp,
 
 /**
  * @brief Substitute V = G / x^m in the norm verification equation.
- * @pre The parent checks the input points and fixes G and x in the selection
- *      transcript. The selection equation must hold independently of the range proof.
+ * @pre The parent checks the input points and fixes G and x in the selection transcript.
+ *      The selection equation must hold independently of the range proof.
  */
 bool verify_selected(const PublicParameters& pp,
                      bool positive,

@@ -32,10 +32,10 @@ namespace taihang::zkp::koon::heterogeneous_range {
 
 /** @brief Public parameters for the heterogeneous proof and the aggregate range proof. */
 struct PublicParameters {
-    /// The extra input coordinate holds the blinding factor r_j of V_j.
+    // The extra input coordinate holds the blinding factor r_j of V_j.
     heterogeneous::PublicParameters core;
     range_proofs::aggregate_range::PublicParameters range;
-    /// Zero-based coordinate of x_j whose range is proved.
+    // Zero-based coordinate of x_j whose range is proved.
     std::size_t range_coordinate = 0;
 };
 
@@ -43,16 +43,16 @@ using Statement = heterogeneous::Statement;
 /** @brief Indices, preimages, and blinding factors for the k selected images. */
 struct Witness {
     std::vector<std::size_t> indices;
-    /// One original preimage per selected index. The prover appends r_j internally.
+    // One original preimage per selected index. The prover appends r_j internally.
     std::vector<std::vector<ZnElement>> openings;
-    /// Blinding factors r_j in the same order as the indices.
+    // Blinding factors r_j in the same order as the indices.
     std::vector<ZnElement> randomness;
 };
 
 /** @brief Heterogeneous k-out-of-n proof and range proof for the aggregate commitment V. */
 struct Proof {
     heterogeneous::Proof core;
-    /// The additional evaluation in core has range.aggregate as its image.
+    // The additional evaluation in core has range.aggregate as its image.
     range_proofs::aggregate_range::DelayedProof range;
     bool operator==(const Proof& other) const;
     bool operator!=(const Proof& other) const { return !(*this == other); }

@@ -569,7 +569,8 @@ bool detail::verify_with_checked_points(const PublicParameters& pp,
                                         const ZnElement& p_s, const ScalarVector& p_n,
                                         std::vector<const ECPoint*> points, ScalarVector scalars,
                                         const Proof& proof, std::string_view parent_context) {
-    // The parent checked the points of C. Check the group of each reference
+    // The parent checked the points of C. 
+    // Check the group of each reference
     // and the curve membership of the folding commitments X and R.
     const auto* ring = pp.ring_ctx.get();
     if (points.size() != scalars.size() || !valid_inputs(pp, p_n.size(), c, rho) ||
