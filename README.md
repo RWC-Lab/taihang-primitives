@@ -52,11 +52,12 @@ Bounded exponential decryption uses Taihang's configurable BSGS solver.
 
 | Family | Module |
 | --- | --- |
-| Sigma/Fiat-Shamir proofs | Discrete-log knowledge and discrete-log equality |
-| Encryption statements | Twisted-ElGamal plaintext knowledge and multi-recipient plaintext equality |
-| Range proofs | Inner-product argument and aggregated Bulletproof range proof |
+| Sigma/Fiat-Shamir proofs | Discrete-log knowledge and discrete-log equality, vector commitments to bits, multi-exponentiation, and homomorphism evaluation |
+| Encryption statements | Twisted-ElGamal plaintext knowledge, multi-recipient plaintext equality, and ciphertext well-formedness |
+| Range proofs | Inner-product argument and weighted norm linear argument, aggregated Bulletproofs and Bulletproofs++ range proofs |
 | Composed range proofs | Twisted-ElGamal interval proofs from plaintext-knowledge or secret-key-knowledge witnesses |
 
+The library also provides homogeneous and heterogeneous k-out-of-n proofs and their range proofs.
 Proof APIs use explicit `PublicParameters`, `Statement`, `Witness`, and `Proof`
 types. Fiat-Shamir proofs use Taihang's default cryptographic hash and accept
 optional associated context where binding to an outer protocol is required.
@@ -85,6 +86,7 @@ taihang-primitives/
 ├── include/taihang/
 │   ├── pke/                    # ElGamal encryption schemes
 │   ├── zkp/
+│   │   ├── k_out_of_n_protocols/ # Proofs of partial knowledge
 │   │   ├── sigma_protocols/    # Fiat-Shamir non-interactive proofs
 │   │   └── range_proofs/       # Inner-product and range arguments
 │   └── mpc/
@@ -145,11 +147,14 @@ Tests and benchmarks are controlled by `TAIHANG_PRIMITIVES_BUILD_TESTS` and
 and OFF when embedded. Core tests and benchmarks are disabled when importing core.
 
 Benchmark executables are generated from `benchmarks/bench_*.cpp`, including
-programs for OT, Bulletproofs, and ElGamal. Run the desired executable directly from
-the build directory, for example:
+programs for OT, Bulletproofs, k-out-of-n proofs, and ElGamal. Run the desired
+executable directly from the build directory, for example:
 
 ```bash
 ./build-release/bench_bullet_proof
+./build-release/bench_bullet_proof_plus_plus 10 1 32 8 1 both
+./build-release/bench_homogeneous_koon_range_proof --paired 25 2
+./build-release/bench_partial_knowledge 1 16 3
 ./build-release/bench_alsz_ote
 ```
 
@@ -206,6 +211,9 @@ The legacy `taihang_protocols` library target remains available.
   `NDEBUG`. Required runtime work must not be placed inside an assertion.
 - Stream deserialization of points, scalars, ciphertexts, and proofs requires
   context-dependent destination members to be initialized before reading.
+  Proofs of partial knowledge and their embedded arguments encode vector
+  lengths as eight-byte little-endian integers. Both parties must use the
+  same `taihang::config::use_point_compression` setting.
 - Network protocols expose separate sender/server and receiver/client roles.
   Both peers must use identical public parameters and framing expectations.
 - Security parameters, set-size bounds, message ranges, and thread counts are
